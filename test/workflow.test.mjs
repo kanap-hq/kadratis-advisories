@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import test from 'node:test';
+import { readProducts } from '../src/products.mjs';
+
+const folder = new URL('../.github/workflows/', import.meta.url);
+const workflows = Object.fromEntries(readdirSync(folder).map((name) => [name, readFileSync(new URL(name, folder), 'utf8')]));
+
+test('actions come from GitHub and are pinned by commit', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    for (const [, used] of text.matchAll(/uses:\s*(\S+)/g)) assert.match(used, /^actions\/[a-z-]+@[0-9a-f]{40}$/, name);
+  }
+});
+
+test('no expression reaches a shell: values go through the environment', () => {
+  for (const [name, text] of Object.entries(workflows)) {
+    const lines = text.split('\n');
+    lines.forEach((line, index) => {
+      if (!line.includes('${{')) return;
+      assert.match(line, /^\s+[A-Z_]+: \$\{\{ [^}]+ \}\}$/, `${name}, line ${index + 1}`);
+    });
+    assert.doesNotMatch(text, /pull_request_target|workflow_run/);
+  }
+});
+
+test('the signing key is seen by one step, in the publish environment', () => {
+  const text = Object.values(workflows).join('\n');
+  assert.equal(text.match(/secrets\./g).length, 1);
+  const [build, publish] = workflows['feed.yml'].split('\n  publish:\n');
+  assert.doesNotMatch(build, /secrets\.|contents: write|environment:/);
+  assert.match(publish, /environment: publish/);
+  assert.match(publish, /- run: node sign\.mjs out\n\s+env:\n\s+FEED_SIGNING_KEY: \$\{\{ secrets\.FEED_SIGNING_KEY \}\}\n/);
+});
+
+test('products.json is valid, and every tag pattern reads one version', () => {
+  const tags = {
+    'eclipse-jetty': ['jetty-9.4.58.v20250814', '9.4.58'], 'docker-engine': ['docker-v29.10.2', '29.10.2'], ruby: ['v3_3_12', '3_3_12'], squid: ['SQUID_7_8', '7_8'],
+    nginx: ['release-1.31.11', '1.31.11'], php: ['php-8.6.1', '8.6.1'], authentik: ['version/2026.11.1', '2026.11.1'], 'apache-struts': ['STRUTS_7_5_1', '7_5_1'],
+    ovirt: ['ovirt-engine-4.5.3.11', '4.5.3.11'], 'apache-activemq': ['activemq-6.4.1', '6.4.1'], 'spring-framework': ['v5.2.25.RELEASE', '5.2.25'], grafana: ['v13.2.9', '13.2.9'],
+  };
+  const products = readProducts();
+  for (const [key, [tag, version]] of Object.entries(tags)) assert.equal(new RegExp(products[key].stable_tag).exec(tag)[1], version);
+  for (const other of ['v13.0.1+security-01', 'v13.2.9-rc1', 'nightly', 'api/v13.2.9', 'v13.2.9\n']) assert.equal(new RegExp(products.grafana.stable_tag).exec(other), null, other);
+});

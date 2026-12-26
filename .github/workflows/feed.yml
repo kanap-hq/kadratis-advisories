@@ -1,0 +1,83 @@
+# Reads the vendors' release notes, checks the result, signs it and writes it on main.
+# The notes come from outside. They stay inside Node: no step prints them, or passes them to a shell.
+name: Feed
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      accept_volume:
+        description: Accept an unusual number of changes, after a person looked at them
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: feed
+  cancel-in-progress: false
+
+env:
+  ACCEPT_VOLUME: ${{ github.event_name == 'workflow_dispatch' && inputs.accept_volume }}
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node --test
+      - run: node build.mjs out
+        env:
+          # The job's own token, read only: GitHub's API refuses this many anonymous requests.
+          GITHUB_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-feed
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-feed
+          path: out/
+      # The only step that sees the signing key.
+      - run: node sign.mjs out
+        env:
+          FEED_SIGNING_KEY: ${{ secrets.FEED_SIGNING_KEY }}
+      - run: node verify.mjs
+      # A push refused because main moved fails the pass: the next one starts from the new main.
+      - run: |
+          gh auth setup-git
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add feed/feed.json.gz feed/feed.json.gz.sig feed/withdrawn.json
+          git commit --quiet --message 'Update the feed'
+          git push --quiet origin HEAD:main
+        env:
+          GH_TOKEN: ${{ github.token }}
