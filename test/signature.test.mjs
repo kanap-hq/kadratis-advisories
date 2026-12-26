@@ -43,7 +43,8 @@ test('a key of another kind is refused, and an error never shows the key', () =>
 // The commands, run in a copy of the repository.
 const root = mkdtempSync(join(tmpdir(), 'advisories-'));
 test.after(() => rmSync(root, { recursive: true, force: true }));
-for (const name of ['src', 'products.json', 'package.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
+for (const name of ['src', 'package.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
+writeFileSync(join(root, 'products.json'), JSON.stringify({ server: { name: 'Server', repository: 'acme/server', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['2.1'], cve_names: [['Acme', 'Server']], cpe_products: [] } }));
 mkdirSync(join(root, 'keys'));
 writeFileSync(join(root, 'keys/current.pub.pem'), current.open);
 writeFileSync(join(root, 'keys/backup.pub.pem'), backup.open);
@@ -65,13 +66,15 @@ const out = join(root, 'out');
 
 test('sign, then verify; a failure leaves the previous feed in place', async () => {
   prepare(serialize({ generated_at: minutesAgo(30), fixes: [entry] }));
+  const waiting = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret });
+  assert.match(waiting.output, /Fixed versions: 1 added, 0 removed, 0 before\.[^]*a person must accept the first one/);
   const missing = await run('sign.mjs', [out]);
   assert.equal(missing.code, 2);
-  const foreign = await run('sign.mjs', [out], { FEED_SIGNING_KEY: stranger.secret });
+  const foreign = await run('sign.mjs', [out], { FEED_SIGNING_KEY: stranger.secret, ACCEPT_VOLUME: 'true' });
   assert.notEqual(foreign.code, 0);
   assert.equal(existsSync(join(root, 'feed/feed.json.gz')), false);
 
-  const signed = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret });
+  const signed = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' });
   assert.equal(signed.code, 0, signed.output);
   for (const line of current.secret.split('\n').slice(1, -2)) for (const { output } of [missing, foreign, signed]) assert.ok(!output.includes(line));
   assert.equal((await run('verify.mjs')).code, 0);
@@ -82,6 +85,7 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
     `${serialize({ generated_at: minutesAgo(1), fixes: [entry] })} `, // not written our way
     serialize({ generated_at: minutesAgo(60), fixes: [entry] }), // older than the one in place
     '{"format":1}',
+    serialize({ generated_at: minutesAgo(1), fixes: [entry, { ...entry, cve: 'CVE-2026-1001', quote: 'CVE-2026-1001', source_url: 'https://github.com/evil/server/releases/tag/v2.1.4' }] }), // another repository
   ]) {
     prepare(text);
     assert.notEqual((await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret })).code, 0, text.slice(0, 80));
@@ -90,6 +94,12 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
   prepare(serialize({ generated_at: minutesAgo(1), fixes: [entry] }));
   assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
   assert.equal((await run('verify.mjs')).code, 0);
+
+  // The feed is lost while its signature or its history is there: this is not a first run, even accepted.
+  rmSync(join(root, 'feed/feed.json.gz'));
+  const lost = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' });
+  assert.notEqual(lost.code, 0);
+  assert.match(lost.output, /The feed in place is missing/);
 });
 
 test('the example of FORMAT.md verifies with its test key only', async () => {

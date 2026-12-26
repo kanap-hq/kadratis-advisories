@@ -12,9 +12,10 @@ if (!folder || !pem) {
   process.exit(2);
 }
 
-const { checkContinuity, checkVolume } = await import('./src/checks.mjs');
+const { checkContinuity, checkProducts, checkVolume, volumeOf } = await import('./src/checks.mjs');
 const { compress, parse, serialize } = await import('./src/feed.mjs');
 const { readPrevious, ROOT, writeWithdrawn } = await import('./src/place.mjs');
+const { readProducts } = await import('./src/products.mjs');
 const { readPublicKeys, sign } = await import('./src/signature.mjs');
 
 const text = readFileSync(join(resolve(folder), 'feed.json'), 'utf8');
@@ -24,7 +25,10 @@ const next = parse(text);
 // What is signed is what this repository writes, byte for byte: nothing else can travel in the file.
 if (serialize(next) !== text) throw new Error('The feed is not written the way this repository writes it');
 if (Math.abs(Date.now() - Date.parse(next.generated_at)) > 6 * 60 * 60 * 1000) throw new Error('The feed was not prepared by this pass');
+checkProducts(next.fixes, readProducts());
 checkContinuity(previous, next, withdrawn);
+const volume = volumeOf(previous, next);
+console.log(`Fixed versions: ${volume.added} added, ${volume.removed} removed, ${volume.before} before.`);
 checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
 
 const bytes = compress(text);

@@ -1,7 +1,7 @@
 // The last look before publication. Any failure throws: the previous file then stays in place.
 
 import { keyOf, namesCve } from './feed.mjs';
-import { REASONS } from './merge.mjs';
+import { isLifted, LIFTED, REASONS } from './merge.mjs';
 import { historyOf, versionOfTag } from './entries.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
@@ -27,31 +27,65 @@ export function checkAgainstReleases(fixes, sources) {
   }
 }
 
-/** Nothing leaves without its reason, and `added_at` never moves. */
+/** Nothing leaves without its reason, not even a doubt (`uncertain_from`), and `added_at` never moves. */
 export function checkContinuity(previous, next, withdrawn) {
   if (!previous) return;
   if (Date.parse(next.generated_at) <= Date.parse(previous.generated_at)) throw new Error('The new feed is not later than the previous one');
   const after = new Map(next.fixes.map((entry) => [keyOf(entry), entry]));
-  const explained = new Set(withdrawn
-    .filter((item) => item.withdrawn_at === next.generated_at && Object.hasOwn(REASONS, item.reason))
+  const written = withdrawn.filter((item) => item.withdrawn_at === next.generated_at);
+  const lifted = new Set(written.filter(({ reason }) => Object.hasOwn(LIFTED, reason)).map((item) => `${keyOf(item)} ${item.uncertain_from}`));
+  const explained = new Set(written
+    .filter((item) => Object.hasOwn(REASONS, item.reason))
     .flatMap((item) => item.fixed.map((version) => `${keyOf(item)} ${version}`)));
   for (const old of previous.fixes) {
     const entry = after.get(keyOf(old));
     if (entry && entry.added_at !== old.added_at) throw new Error(`${keyOf(old)}: added_at moved`);
+    if (entry && isLifted(old, entry) && !lifted.has(`${keyOf(old)} ${old.uncertain_from}`)) throw new Error(`${keyOf(old)}: the doubt from ${old.uncertain_from} on left without a reason`);
     for (const version of old.fixed) {
       if (!entry?.fixed.includes(version) && !explained.has(`${keyOf(old)} ${version}`)) throw new Error(`${keyOf(old)}: ${version} left without a reason`);
     }
   }
 }
 
-/** A sudden wave is more likely a mistake than news. A person can let it through (`accept_volume`). */
+/** What changes between two feeds, counted in fixed versions, and the products that lose most of their entries. */
+export function volumeOf(previous, next) {
+  const [before, after] = [previous?.fixes ?? [], next.fixes].map((fixes) => new Set(fixes.flatMap((entry) => entry.fixed.map((version) => `${keyOf(entry)} ${version}`))));
+  const kept = new Set(next.fixes.map(keyOf));
+  const emptied = Object.entries(Object.groupBy(previous?.fixes ?? [], ({ product }) => product))
+    .filter(([, fixes]) => { const lost = fixes.filter((entry) => !kept.has(keyOf(entry))).length; return lost > 2 && lost > fixes.length / 2; })
+    .map(([product]) => product);
+  return { before: before.size, added: [...after].filter((key) => !before.has(key)).length, removed: [...before].filter((key) => !after.has(key)).length, emptied };
+}
+
+/**
+ * A sudden wave, or a product that empties, is more likely a mistake than news. A person can let it
+ * through (`accept_volume`), after reading the counts printed just before. The first feed asks for it too.
+ */
 export function checkVolume(previous, next, accepted) {
-  if (!previous || accepted) return;
-  const [before, after] = [previous.fixes, next.fixes].map((fixes) => new Set(fixes.flatMap((entry) => entry.fixed.map((version) => `${keyOf(entry)} ${version}`))));
-  const added = [...after].filter((key) => !before.has(key)).length;
-  const removed = [...before].filter((key) => !after.has(key)).length;
-  if (added > Math.max(USUAL.added, before.size * USUAL.share)) throw new Error(`Unusual volume: ${added} fixed versions added`);
-  if (removed > Math.max(USUAL.removed, before.size * USUAL.share / 2)) throw new Error(`Unusual volume: ${removed} fixed versions removed`);
+  if (accepted) return;
+  if (!previous) throw new Error('No feed in place: a person must accept the first one');
+  const { before, added, removed, emptied } = volumeOf(previous, next);
+  if (added > Math.max(USUAL.added, before * USUAL.share)) throw new Error(`Unusual volume: ${added} fixed versions added`);
+  if (removed > Math.max(USUAL.removed, before * USUAL.share / 2)) throw new Error(`Unusual volume: ${removed} fixed versions removed`);
+  if (emptied.length > 0) throw new Error(`Most entries left: ${emptied.join(', ')}`);
+}
+
+/** CVE.org never takes a record back: it marks it rejected. One that is gone means the source is failing. */
+export function checkRecords(previous, records) {
+  for (const { cve } of previous?.fixes ?? []) if (records.get(cve) === null) throw new Error(`${cve}: its record was published, and CVE.org no longer finds it`);
+}
+
+/** What can be checked without the network, right before signing: the entry belongs to a product read here. */
+export function checkProducts(fixes, products) {
+  for (const entry of fixes) {
+    const product = Object.hasOwn(products, entry.product) ? products[entry.product] : null;
+    if (!product) throw new Error(`${keyOf(entry)}: products.json does not list this product`);
+    if (entry.status !== 'confirmed' || entry.method !== 'release_notes') throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
+    const page = `https://github.com/${product.repository}/releases/tag/`;
+    if (!entry.source_url.toLowerCase().startsWith(page.toLowerCase())) throw new Error(`${keyOf(entry)}: the source is not in ${product.repository}`);
+    const version = versionOfTag(product, decodeURIComponent(entry.source_url.slice(page.length)));
+    if (!entry.fixed.includes(version)) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
+  }
 }
 
 /** Every address that is new since the previous file answers. */

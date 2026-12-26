@@ -4,11 +4,11 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkAgainstReleases, checkContinuity, checkLinks, checkVolume } from './src/checks.mjs';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
 import { readRecord } from './src/cve.mjs';
-import { doubtInNotes, entryFor, historyOf, mentionsOf } from './src/entries.mjs';
+import { doubtInNotes, entryFor, historyOf, mentionsOf, namesVersion, whyLifted } from './src/entries.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
-import { readReleases, readTags, withRetries } from './src/github.mjs';
+import { readReleases, readTagDates, readTags, withRetries } from './src/github.mjs';
 import { merge } from './src/merge.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
@@ -36,12 +36,14 @@ const sources = new Map();
 await each(Object.entries(products), 4, async ([key, product]) => {
   const [releases, tags] = [await readReleases(product.repository, token), await readTags(product.repository)];
   if (releases.length === 0 || tags.length === 0) throw new Error(`${key}: no release or no tag read`);
-  sources.set(key, { product, releases, tags });
+  const announced = new Set(releases.map(({ tag }) => tag));
+  const alone = tags.filter((tag) => !announced.has(tag) && namesVersion(product, tag));
+  const history = historyOf(product, releases, tags, await readTagDates(product.repository, alone, token));
+  sources.set(key, { product, releases, tags, history });
 });
 
 const candidates = [];
-for (const [key, { product, releases, tags }] of sources) {
-  const history = historyOf(product, releases, tags);
+for (const [key, { product, history }] of sources) {
   for (const [cve, mentions] of mentionsOf(history)) candidates.push({ cve, productKey: key, product, mentions, history });
 }
 
@@ -49,14 +51,18 @@ for (const [key, { product, releases, tags }] of sources) {
 const records = new Map();
 const wanted = new Set(candidates.filter(({ mentions, history }) => !doubtInNotes(mentions, history)).map(({ cve }) => cve));
 await each(wanted, 12, async (cve) => records.set(cve, await readRecord(cve)));
+checkRecords(previous, records);
 
 const entries = [];
+const cleared = new Map();
 const reasons = new Map();
 const setAside = [];
 for (const candidate of candidates) {
-  const { entry, reason } = entryFor({ ...candidate, record: records.get(candidate.cve) ?? null });
-  if (entry) entries.push(entry);
-  else {
+  const { entry, reason, cleared: branches } = entryFor({ ...candidate, record: records.get(candidate.cve) ?? null });
+  if (entry) {
+    entries.push(entry);
+    cleared.set(keyOf(entry), branches);
+  } else {
     const item = { cve: candidate.cve, product: candidate.productKey, reason, named_in: candidate.mentions.map((mention) => mention.version) };
     reasons.set(keyOf(item), reason);
     setAside.push(item);
@@ -64,9 +70,17 @@ for (const candidate of candidates) {
 }
 
 const now = instant(new Date());
-const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now });
+const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });
 const text = serialize({ generated_at: now, fixes });
 const next = parse(text);
+
+// Before the checks: a person who accepts an unusual volume has read what it is.
+const count = (items, field) => Object.entries(Object.groupBy(items, (item) => item[field])).map(([name, group]) => `${name} ${group.length}`).sort().join(', ');
+console.log(`Entries: ${next.fixes.length} (previous: ${previous?.fixes.length ?? 0}). Withdrawals written in this pass: ${withdrawn.length - withdrawnBefore.length}.`);
+const volume = volumeOf(previous, next);
+console.log(`Fixed versions: ${volume.added} added, ${volume.removed} removed, ${volume.before} before.`);
+console.log(`By product: ${count(next.fixes, 'product')}`);
+console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason')}`);
 
 checkAgainstReleases(next.fixes, sources);
 checkContinuity(previous, next, withdrawn);
@@ -81,8 +95,3 @@ mkdirSync(folder, { recursive: true });
 writeFileSync(join(resolve(folder), 'feed.json'), text);
 writeFileSync(join(resolve(folder), 'withdrawn.json'), writeWithdrawn(withdrawn));
 writeFileSync(join(resolve(folder), 'set-aside.json'), writeWithdrawn(setAside));
-
-const count = (items, field) => Object.entries(Object.groupBy(items, (item) => item[field])).map(([name, group]) => `${name} ${group.length}`).sort().join(', ');
-console.log(`Entries: ${next.fixes.length} (previous: ${previous?.fixes.length ?? 0}). Withdrawn in this pass: ${withdrawn.length - withdrawnBefore.length}.`);
-console.log(`By product: ${count(next.fixes, 'product')}`);
-console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason')}`);

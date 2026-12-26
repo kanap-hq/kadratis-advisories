@@ -31,7 +31,8 @@ export function blocksOf(record, product) {
   const otherNumbering = keys(product.other_numbering);
   const repository = product.repository.toLowerCase();
   const containers = [record.containers?.cna, ...(record.containers?.adp ?? [])].filter(Boolean);
-  const blocks = containers.flatMap((container) => container.affected ?? []);
+  // `updatedAt` is the date of the part that speaks: another party can touch the record much later.
+  const blocks = containers.flatMap((container) => (container.affected ?? []).map((block) => ({ ...block, updatedAt: container.providerMetadata?.dateUpdated })));
   const named = blocks.filter((block) => {
     if (names.has(`${nameKey(block.vendor)}|${nameKey(block.product)}`)) return true;
     if ((block.cpes ?? []).some((cpe) => product.cpe_products.includes(cpeProduct(cpe)))) return true;
@@ -101,6 +102,22 @@ function lastChange(item, numbers) {
 export function isBounded(block) {
   return (block.versions ?? []).some((item) => !isOpen(item.lessThan) || !isOpen(item.lessThanOrEqual)
     || (item.changes ?? []).length > 0 || /<|\d\s*(?:-|–|to|through)\s*v?\d+\./i.test(String(item.version ?? '')));
+}
+
+/**
+ * Whether the block may still mean that `version` is affected, though no bounded range holds it: an open
+ * range that starts below, a whole branch named alone (`2.1`), or a default status that is not `unaffected`.
+ */
+export function leavesOpen(block, version) {
+  if (statusInBlock(block, version) === 'unaffected') return false;
+  if (block.defaultStatus === 'affected' || block.defaultStatus === 'unknown') return true;
+  const numbers = numbersOf(version);
+  return (block.versions ?? []).some((item) => {
+    if (item.status === 'unaffected') return false;
+    const start = readNumbers(String(item.version ?? '').replace(/^\s*>=?\s*/, ''));
+    if (rangesOf(item)?.length === 0) return !start || compareNumbers(numbers, start) >= 0;
+    return item.lessThan == null && item.lessThanOrEqual == null && start !== null && start.every((number, i) => number === numbers[i]);
+  });
 }
 
 /** The ranges an item of the record describes. Empty when it has no upper bound, null when unreadable. */

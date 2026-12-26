@@ -62,7 +62,8 @@ function problemOf(entry) {
     const from = entry.uncertain_from;
     if (typeof from !== 'string' || !FIXED_VERSION.test(from) || !branchIsNewer(from, entry.fixed.at(-1))) return 'uncertain_from';
   }
-  if (entry.status !== 'confirmed' && entry.status !== 'to_confirm') return 'status';
+  // A status this version does not know is accepted: it reads as `to_confirm`.
+  if (typeof entry.status !== 'string' || !/^[a-z_]{1,40}$/.test(entry.status)) return 'status';
   if (typeof entry.method !== 'string' || !/^[a-z_]{1,40}$/.test(entry.method)) return 'method';
   if (!isInstant(entry.added_at)) return 'added_at';
   if (typeof entry.source_url !== 'string' || !RELEASE_PAGE.test(entry.source_url)) return 'source_url';

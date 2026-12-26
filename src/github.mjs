@@ -13,8 +13,9 @@ const RELEASES = `query ($owner: String!, $name: String!, $size: Int!, $after: S
   repository(owner: $owner, name: $name) {
     nameWithOwner
     releases(first: $size, after: $after, orderBy: { field: CREATED_AT, direction: DESC }) {
+      totalCount
       pageInfo { hasNextPage endCursor }
-      nodes { tagName isPrerelease isDraft publishedAt url description }
+      nodes { tagName isPrerelease isDraft publishedAt url description tagCommit { committedDate } }
     }
   }
 }`;
@@ -44,10 +45,14 @@ async function graphql(query, variables, token) {
   return body.data;
 }
 
-/** Every published release of `repository`, newest first: `{ tag, prerelease, publishedAt, url, notes }`. */
+/**
+ * Every published release of `repository`, newest first: `{ tag, prerelease, publishedAt, taggedAt, url, notes }`.
+ * Throws when GitHub hands over fewer releases than it counts: an outage must not read as a quiet day.
+ */
 export async function readReleases(repository, token) {
   const [owner, name] = splitRepository(repository);
   const releases = [];
+  let read = 0;
   let after = null;
   for (;;) {
     const data = await withRetries((attempt) => graphql(RELEASES, { owner, name, size: attempt > 2 ? 20 : 100, after }, token));
@@ -56,11 +61,15 @@ export async function readReleases(repository, token) {
       throw new Error(`${repository} is now called something else on GitHub: update products.json`);
     }
     const page = data.repository.releases;
+    read += page.nodes.length;
     for (const node of page.nodes) {
       if (node.isDraft || !node.publishedAt) continue;
-      releases.push({ tag: node.tagName, prerelease: node.isPrerelease, publishedAt: node.publishedAt, url: node.url, notes: node.description ?? '' });
+      releases.push({ tag: node.tagName, prerelease: node.isPrerelease, publishedAt: node.publishedAt, taggedAt: node.tagCommit?.committedDate, url: node.url, notes: node.description ?? '' });
     }
-    if (!page.pageInfo.hasNextPage) return releases;
+    if (!page.pageInfo.hasNextPage) {
+      if (!(read >= page.totalCount)) throw new Error(`${repository}: GitHub gave ${read} releases out of ${page.totalCount}`);
+      return releases;
+    }
     after = page.pageInfo.endCursor;
   }
 }
@@ -74,6 +83,26 @@ export async function readTags(repository) {
     { maxBuffer: 64 * 1024 * 1024, timeout: 120_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
   ));
   return stdout.split('\n').filter(Boolean).map((line) => line.slice(line.indexOf('\t') + 1).replace(/^refs\/tags\//, ''));
+}
+
+/** tag → the date of its commit, for `tags`. A tag GitHub does not date is left out: its age is then unknown. */
+export async function readTagDates(repository, tags, token) {
+  const [owner, name] = splitRepository(repository);
+  const dates = new Map();
+  for (let start = 0; start < tags.length; start += 100) {
+    const batch = tags.slice(start, start + 100);
+    // The names travel as variables: they never become part of the query.
+    const query = `query ($owner: String!, $name: String!, ${batch.map((_, i) => `$t${i}: String!`).join(', ')}) {
+      repository(owner: $owner, name: $name) { ${batch.map((_, i) => `t${i}: ref(qualifiedName: $t${i}) { target { ...dated ... on Tag { target { ...dated } } } }`).join('\n')} }
+    } fragment dated on Commit { committedDate }`;
+    const variables = { owner, name, ...Object.fromEntries(batch.map((tag, i) => [`t${i}`, `refs/tags/${tag}`])) };
+    const { repository: found } = await withRetries(() => graphql(query, variables, token));
+    batch.forEach((tag, i) => {
+      const at = found[`t${i}`]?.target?.committedDate ?? found[`t${i}`]?.target?.target?.committedDate;
+      if (at) dates.set(tag, at);
+    });
+  }
+  return dates;
 }
 
 function splitRepository(repository) {

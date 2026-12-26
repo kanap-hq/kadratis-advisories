@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAgainstReleases, checkContinuity, checkLinks, checkVolume } from '../src/checks.mjs';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkProducts, checkRecords, checkVolume } from '../src/checks.mjs';
 import { compress, decompress, parse, serialize } from '../src/feed.mjs';
 import { merge } from '../src/merge.mjs';
+import { verdict } from '../src/verdict.mjs';
 
 const T1 = '2026-12-26T10:00:00Z';
 const T2 = '2026-12-26T16:00:00Z';
@@ -29,13 +30,16 @@ test('a feed that breaks the format is refused, without quoting its text', () =>
   assert.throws(() => parse(JSON.stringify({ ...good, format: 2 })), /Unknown feed format/);
   for (const change of [
     { cve: 'cve-2026-1000' }, { product: '../x' }, { fixed: [] }, { fixed: ['v2.1.4'] }, { fixed: ['2.1.4-rc1'] }, { fixed: ['2.1.4', '2.0.9'] }, { fixed: ['2.1.4', '2.1.4'] },
-    { status: 'sure' }, { uncertain_from: null }, { uncertain_from: '' }, { uncertain_from: 2.2 }, { uncertain_from: 'v2.2' }, { uncertain_from: '2.1' }, { uncertain_from: '2.0' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
+    { status: 'Sure!' }, { status: null }, { uncertain_from: null }, { uncertain_from: '' }, { uncertain_from: 2.2 }, { uncertain_from: 'v2.2' }, { uncertain_from: '2.1' }, { uncertain_from: '2.0' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
     { source_url: 'https://github.com/a/b/releases/tag/v1"onclick' }, { quote: 'fix CVE-2026-10001' }, { quote: `CVE-2026-1000 ${'x'.repeat(500)}` }, { quote: 'CVE-2026-1000\n::error::SECRET' }, { quote: 'CVE-2026-1000 \u202eSECRET' },
   ]) {
     assert.throws(() => parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], ...change }] })), (error) => /not valid/.test(error.message) && !/SECRET/.test(error.message), JSON.stringify(change));
   }
   assert.equal(parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], uncertain_from: '2.2' }] })).fixes[0].uncertain_from, '2.2');
   assert.throws(() => parse(JSON.stringify({ ...good, fixes: [good.fixes[0], good.fixes[0]] })), /repeats/);
+  // A status of a later robot: the entry stays readable, and clears nothing.
+  const [later] = parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], status: 'reviewed' }] })).fixes;
+  assert.equal(verdict(later, '2.1', '2.1.4'), 'to_confirm');
 });
 
 test('added_at stays when an entry grows, leaves or comes back', () => {
@@ -53,9 +57,19 @@ test('uncertain_from comes and goes with the notes, and moves nothing else', () 
   const previous = feed([entry(1000)]);
   const doubtful = pass(previous, [{ ...bare(1000), uncertain_from: '2.2' }]);
   assert.deepEqual([doubtful.fixes[0].added_at, doubtful.fixes[0].uncertain_from, doubtful.withdrawn], [T1, '2.2', []]);
-  const settled = pass(feed(doubtful.fixes), [bare(1000, ['2.1.4', '2.2.1'])]);
+  const held = feed(doubtful.fixes);
+  const next = (why, change) => merge({ previous: held, entries: [{ ...bare(1000), ...change }], reasons: new Map(), products: { server: {} }, withdrawn: [], now: T2, whyLifted: () => why });
+  const settled = next('settled_by_record', {});
   assert.ok(!('uncertain_from' in settled.fixes[0]));
-  assert.deepEqual([settled.fixes[0].added_at, settled.withdrawn], [T1, []]);
+  assert.deepEqual([settled.fixes[0].added_at, settled.withdrawn[0].uncertain_from, settled.withdrawn[0].reason], [T1, '2.2', 'settled_by_record']);
+  checkContinuity(held, feed(settled.fixes, T2), settled.withdrawn);
+  assert.throws(() => checkContinuity(held, feed(settled.fixes, T2), []), /doubt from 2\.2 on left without a reason/);
+  // It moves to a newer branch: the same rule. To an older one: nothing is lifted.
+  const moved = next('settled_by_record', { uncertain_from: '2.3' });
+  assert.throws(() => checkContinuity(held, feed(moved.fixes, T2), []), /without a reason/);
+  assert.deepEqual(next(null, { uncertain_from: '2.1.9' }).withdrawn, []);
+  // Without a reason, the doubt stays.
+  assert.equal(next(null, {}).fixes[0].uncertain_from, '2.2');
 });
 
 test('nothing leaves without a reason, not even one version of an entry', () => {
@@ -75,7 +89,31 @@ test('a sudden wave stops the pass, unless a person accepts it', () => {
   assert.throws(() => checkVolume(many(300), many(200), false), /100 fixed versions removed/);
   checkVolume(many(300), many(340), false);
   checkVolume(many(300), many(600), true);
-  checkVolume(null, many(600), false);
+  // The first feed is accepted by a person too: a lost feed never passes for a first run.
+  assert.throws(() => checkVolume(null, many(6), false), /No feed in place/);
+  checkVolume(null, many(6), true);
+});
+
+test('a product that loses most of its entries, or a record that vanishes, stops the pass', () => {
+  const small = (count) => Array.from({ length: count }, (_, i) => ({ ...entry(20000 + i), product: 'small' }));
+  const large = Array.from({ length: 200 }, (_, i) => entry(10000 + i));
+  assert.throws(() => checkVolume(feed([...large, ...small(6)]), feed([...large, ...small(2)]), false), /Most entries left: small/);
+  checkVolume(feed([...large, ...small(6)]), feed([...large, ...small(4)]), false);
+  assert.throws(() => checkRecords(feed([entry(1000)]), new Map([['CVE-2026-1000', null]])), /no longer finds it/);
+  checkRecords(feed([entry(1000)]), new Map([['CVE-2026-1000', {}], ['CVE-2026-1001', null]]));
+  checkRecords(null, new Map([['CVE-2026-1000', null]]));
+});
+
+test('an entry is signed only for a product read here, from its own repository, at a fixed version', () => {
+  const products = { server: { repository: 'acme/server', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$' } };
+  checkProducts([entry(1000)], products);
+  const source = (path) => [{ ...entry(1000), source_url: `https://github.com/${path}` }];
+  assert.throws(() => checkProducts([{ ...entry(1000), product: 'other' }], products), /does not list/);
+  assert.throws(() => checkProducts([{ ...entry(1000), product: 'constructor' }], products), /does not list/);
+  assert.throws(() => checkProducts(source('evil/server/releases/tag/v2.1.4'), products), /not in acme\/server/);
+  assert.throws(() => checkProducts(source('acme/server/releases/tag/v2.1.5'), products), /not the page of a fixed version/);
+  assert.throws(() => checkProducts(source('acme/server/releases/tag/client%2Fv2.1.4'), products), /not the page of a fixed version/);
+  assert.throws(() => checkProducts([{ ...entry(1000), status: 'to_confirm' }], products), /does not write/);
 });
 
 test('a version the vendor never released, or a quote it never wrote, stops the pass', () => {

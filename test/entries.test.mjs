@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { statusInBlock } from '../src/cve.mjs';
-import { entryFor, historyOf, mentionsOf } from '../src/entries.mjs';
+import { leavesOpen, statusInBlock } from '../src/cve.mjs';
+import { entryFor, historyOf, mentionsOf, whyLifted } from '../src/entries.mjs';
 
 const product = {
   repository: 'acme/server', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['2.1', '2.0', '1.9'],
@@ -10,12 +10,14 @@ const product = {
 const CVE = 'CVE-2026-1000';
 const release = (tag, day, notes = '', prerelease = false) => ({ tag, prerelease, notes, publishedAt: `2026-${day}T10:00:00Z`, url: `https://github.com/acme/server/releases/tag/${tag}` });
 const fix = `- Security: fix ${CVE}`;
-const record = (versions = [], block = {}) => ({ cveMetadata: { cveId: CVE, state: 'PUBLISHED' }, containers: { cna: { affected: [{ vendor: 'Acme', product: 'Server', versions, ...block }] } } });
+/** A record written on 1 December 2026, unless `at` says otherwise. */
+const record = (versions = [], block = {}, at = '2026-12-01') => ({ cveMetadata: { cveId: CVE, state: 'PUBLISHED' }, containers: { cna: { providerMetadata: { dateUpdated: `${at}T00:00:00Z` }, affected: [{ vendor: 'Acme', product: 'Server', versions, ...block }] } } });
 
-function run(releases, { cveRecord = record(), extraTags = [], tags } = {}) {
-  const history = historyOf(product, releases, tags ?? [...releases.map(({ tag }) => tag), ...extraTags]);
+function run(releases, { cveRecord = record(), extraTags = [], tags, dates = {}, ...rest } = {}) {
+  const tested = rest.product ?? product;
+  const history = historyOf(tested, releases, tags ?? [...releases.map(({ tag }) => tag), ...extraTags], new Map(Object.entries(dates)));
   const mentions = mentionsOf(history).get(CVE);
-  return mentions ? entryFor({ cve: CVE, productKey: 'server', product, mentions, history, record: cveRecord }) : { reason: 'not_named' };
+  return mentions ? entryFor({ cve: CVE, productKey: 'server', product: tested, mentions, history, record: cveRecord }) : { reason: 'not_named' };
 }
 
 const base = [release('v2.1.0', '01-10'), release('v2.0.0', '01-01'), release('v1.9.0', '01-01')];
@@ -83,6 +85,70 @@ test('a newer branch that may lack the fix is uncertain, until the notes settle 
 test('a branch in doubt does not excuse a record that contradicts the notes', () => {
   const affected = record([{ version: '2.0.0', lessThan: '2.0.9', status: 'affected' }, { version: '2.1.0', lessThan: '2.1.4', status: 'affected' }]);
   assert.equal(run([...base, release('v2.0.9', '06-01', fix)], { cveRecord: affected }).reason, 'record_disagrees');
+});
+
+const upTo209 = { version: '2.0.0', lessThan: '2.0.9', status: 'affected' };
+const open21 = [...base, release('v2.0.9', '06-01', fix)];
+
+test('a record lifts the doubt only when it leaves nothing open', () => {
+  const from = (...args) => run(open21, { cveRecord: record(...args) }).entry.uncertain_from;
+  assert.equal(from([upTo209]), undefined);
+  assert.equal(from([upTo209, { version: '2.1.0', lessThan: '*', status: 'affected' }]), '2.1');
+  assert.equal(from([upTo209, { version: '>= 2.1.0', status: 'affected' }]), '2.1');
+  assert.equal(from([upTo209], { defaultStatus: 'affected' }), '2.1');
+  assert.equal(from([upTo209], { defaultStatus: 'unknown' }), '2.1');
+  assert.equal(from([upTo209, { version: '2.1.0', lessThan: '2.2.0', status: 'unaffected' }], { defaultStatus: 'affected' }), undefined);
+  assert.equal(leavesOpen({ versions: [upTo209, { version: '2.1', status: 'affected' }] }, '2.1.4'), true);
+  // An open range above the branch does not reach it.
+  assert.equal(leavesOpen({ versions: [upTo209, { version: '3.0.0', lessThan: '*', status: 'affected' }] }, '2.1.0'), false);
+});
+
+test('a record says nothing of a branch it is older than, or that has no stable release', () => {
+  const from = (releases, at) => run([...base, release('v2.0.9', '06-01', fix), release('v2.1.4', '06-01', fix), ...releases], { cveRecord: record([upTo209, { version: '2.1.0', lessThan: '2.1.4', status: 'affected' }], {}, at) }).entry.uncertain_from;
+  assert.equal(from([release('v2.2.0', '06-20')], '2026-06-05'), '2.2');
+  assert.equal(from([release('v2.2.0', '06-20')], '2026-06-21'), undefined);
+  assert.equal(from([release('v2.2.0-rc1', '05-20', '', true)], '2026-12-01'), '2.2');
+  assert.equal(from([release('v2.2.0', '05-20', '', true)], '2026-12-01'), '2.2');
+});
+
+test('a higher version of the same branch, out before the fix, holds the entry back', () => {
+  const wide = { ...product, branches: ['2'] };
+  const fixed = [release('v2.18.0', '01-01'), release('v2.18.3', '06-01', fix)];
+  const reason = (releases, options) => run([...fixed, ...releases], { product: wide, ...options }).reason;
+  assert.equal(reason([release('v2.19.0', '05-01')]), 'higher_version_before_fix');
+  assert.equal(reason([release('v2.19.0-rc1', '05-01', '', true), release('v2.19.0', '09-01')]), 'higher_version_before_fix');
+  assert.equal(reason([], { extraTags: ['v2.19.0'] }), 'higher_version_before_fix');
+  assert.equal(reason([], { extraTags: ['v2.19.0'], dates: { 'v2.19.0': '2026-09-01T00:00:00Z' } }), undefined);
+  // The page came out in September; the version was cut in May.
+  assert.equal(reason([{ ...release('v2.19.0', '09-01'), taggedAt: '2026-05-01T00:00:00Z' }]), 'higher_version_before_fix');
+  assert.equal(reason([release('v2.19.0', '09-01')]), undefined);
+});
+
+test('a tag without a release dates its branch, even when a later release exists', () => {
+  const releases = [...open21, release('v2.1.4', '06-01', fix), release('v2.2.1', '09-01')];
+  const from = (options) => run(releases, options).entry.uncertain_from;
+  assert.equal(from({}), undefined);
+  assert.equal(from({ extraTags: ['v2.2.0'] }), '2.2');
+  assert.equal(from({ extraTags: ['v2.2.0-rc1'], dates: { 'v2.2.0-rc1': '2026-05-20T00:00:00Z' } }), '2.2');
+  assert.equal(from({ extraTags: ['v2.2.0'], dates: { 'v2.2.0': '2026-08-20T00:00:00Z' } }), undefined);
+});
+
+test('a fix that opens its branch is compared with the branch below: Consul 2.1.0, fixed in 2.0.3 for CVE.org', () => {
+  const releases = [release('v2.0.0', '01-01'), release('v2.0.3', '03-01'), release('v2.1.0', '06-01', fix)];
+  const below = (upper) => run(releases, { cveRecord: record([{ version: '2.0.0', lessThan: upper, status: 'affected' }]) });
+  assert.equal(below('2.0.3').reason, 'record_disagrees');
+  assert.ok(below('2.1.0').entry);
+  // The notes fix the branch below too: both may be right.
+  const both = [release('v2.0.0', '01-01'), release('v2.0.9', '06-01', fix), release('v2.0.10', '07-01'), release('v2.1.0', '06-02', fix)];
+  assert.deepEqual(run(both, { cveRecord: record([upTo209]) }).entry.fixed, ['2.0.9', '2.1.0']);
+});
+
+test('a doubt ends for a reason, or stays', () => {
+  const history = historyOf(product, base, base.map(({ tag }) => tag));
+  assert.equal(whyLifted('2.1', { fixed: ['2.0.9', '2.1.4'] }, [], history), 'settled_by_notes');
+  assert.equal(whyLifted('2.1', { fixed: ['2.0.9'] }, ['2.1'], history), 'settled_by_record');
+  assert.equal(whyLifted('2.2', { fixed: ['2.0.9'] }, [], history), 'branch_gone');
+  assert.equal(whyLifted('2.1', { fixed: ['2.0.9'] }, [], history), null);
 });
 
 test('the ways a CVE record writes versions', () => {

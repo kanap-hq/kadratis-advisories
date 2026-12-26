@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       accept_volume:
-        description: Accept an unusual number of changes, after a person looked at them
+        description: Accept the first feed, or an unusual number of changes, after a person looked at them
         type: boolean
         default: false
 

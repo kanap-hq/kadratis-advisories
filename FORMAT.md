@@ -69,7 +69,7 @@ An entry of `fixes`:
 | `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
 | `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
 | `uncertain_from` | branch key, optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
-| `status` | `confirmed` or `to_confirm` | `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only |
+| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only. Accept any other value, and read it as `to_confirm` |
 | `method` | text | How the entry was found. Today: `release_notes` |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
 | `source_url` | `https://` address | The vendor's page the quote comes from |
@@ -95,7 +95,7 @@ Three things are not errors:
 
 - a `product` the reader does not know: skip the entry;
 - a field this page does not name: ignore it. Fields can be added without changing `format`;
-- an unknown `method`: keep the entry. An unknown `status` reads as `to_confirm`.
+- an unknown `method` or `status`: keep the entry. An unknown `status` reads as `to_confirm`.
 
 A file whose `generated_at` is over 24 hours old is stale: the robot has stopped, or the mirror has. Its content stays valid. Show its age.
 
@@ -103,11 +103,18 @@ A file whose `generated_at` is over 24 hours old is stale: the robot has stopped
 
 The question is always the same: given the `fixed` list of an entry, is this installed version concerned?
 
+### Installed version
+
+- An optional `v` or `V` in front is removed: `v13.2.9` is `13.2.9`.
+- Then come one to six numbers, separated by dots, of nine digits at most. The rest is the suffix: `-rc.1`, `+security-01`, `-1ubuntu2`.
+- Anything else is unreadable, and gives `to_confirm`: no number at the start (`latest`), more than six numbers, a longer number, an epoch (`2:1.30.0-1`). Never keep the first six numbers of a longer list.
+
 ### Branches
 
 The reader knows the branch of the installed version: it is the version key of its own catalog (`13.2` for Grafana 13.2.1, `24` for Node.js 24.3.0). The feed does not repeat it.
 
 - A fixed version belongs to the branch whose key is its own beginning, number by number. `13.2.9` belongs to `13.2`, and to neither `13` nor `13.20`.
+- The installed version must belong to the branch by the same rule. If it does not (`2024-05-01` in `13.2`, `13.2.1` in `13.5`), one of the two was read wrongly: the verdict is `to_confirm`.
 - Versions compare number by number, never as text. A missing number is 0: `13.2` equals `13.2.0`, and `13.10.0` is later than `13.9.0`.
 - A branch is newer than a fixed version when its key is greater than the same count of leading numbers of that version. `13.4` is newer than `13.2.9`; `25` is newer than `24.24.0`.
 
@@ -117,17 +124,19 @@ Apply the first line that matches.
 
 | # | Case | Verdict |
 |---|---|---|
-| 1 | The entry is not `confirmed`, or the branch or the installed version has no readable number | `to_confirm` |
+| 1 | The entry is not `confirmed`, the branch or the installed version is unreadable, or the installed version does not belong to the branch | `to_confirm` |
 | 2 | The branch holds a fixed version, and the installed version is lower | `affected` |
 | 3 | The branch holds a fixed version, and the numbers are equal, but the installed version carries a pre-release suffix (`13.2.9-rc.1`) | `to_confirm` |
 | 4 | The branch holds a fixed version, and the installed version is equal or later | `fixed` |
 | 5 | The branch holds no fixed version, and is `uncertain_from` or newer | `to_confirm` |
-| 6 | The branch is newer than the last fixed version of the list | `not_concerned`, unless another source keeps the version |
-| 7 | Any other branch: older than the list, or between two listed branches | `to_confirm` |
+| 6 | The branch is newer than the last fixed version of the list, and its first release came out before the day of `generated_at` | `not_concerned`, unless another source keeps the version |
+| 7 | Any other branch: older than the list, between two listed branches, or newer with a first release that is too recent or has no known date | `to_confirm` |
 
 Notes:
 
 - For line 5, compare the branch with as many leading numbers of `uncertain_from` as its key has. `13.5`, `13.10` and `14` are all reached by `13.5`, and so is `13` for a reader whose branches are shorter.
+- For line 6, compare days in UTC: a branch first released on 25 December is covered by a feed written on 26 December at any hour, and one released on the 26th is not yet. The robot had not seen a branch that came out later, so it could not say `uncertain_from`. The next feed settles it.
+- **A reader that does not know when the branch was first released never answers `not_concerned`**: line 7 applies. Lines 1 to 5 need no date.
 - If two fixed versions fall in one branch of the reader, the later one counts.
 - An installed version known by its branch only (`13.2`) reads as its first release, `13.2.0`. It is then `affected` when the fix came in a later release of that branch.
 - For line 3, any text after the numbers other than build metadata introduced by `+` counts as a pre-release suffix.
@@ -135,7 +144,7 @@ Notes:
 
 ### Example
 
-The Grafana entry above, read in full. `example/verdicts.json` holds these cases, and others, for the reader's tests.
+The Grafana entry above, read in full. `example/verdicts.json` holds these cases, and others, for the reader's tests. There, `branch_released` is the day the branch was first released; when it is absent, the reader does not know it.
 
 | Branch | Installed | Verdict |
 |---|---|---|
@@ -144,7 +153,9 @@ The Grafana entry above, read in full. `example/verdicts.json` holds these cases
 | `13.2` | `13.2.10` | `fixed` |
 | `13.2` | `13.2.9-rc.1` | `to_confirm` |
 | `13.2` | `13.2` | `affected` |
-| `13.5` | `13.5.0` | `not_concerned` |
+| `13.5`, released on 20 November | `13.5.0` | `not_concerned` |
+| `13.5`, released on 26 December, or on an unknown date | `13.5.0` | `to_confirm` |
+| `13.5` | `13.2.1` | `to_confirm` |
 | `12.3` | `12.3.6` | `to_confirm` |
 
 The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as does every later branch. Nothing changes for the branches up to `13.4`.
@@ -153,10 +164,11 @@ The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as 
 
 - A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own notes for that release name the CVE.
 - The CVE record names the product, and does not contradict the entry.
-- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes, or a CVE record that bounds the versions, settle the branch.
+- No higher version of the same branch came out before a version listed in `fixed`. This is what makes line 4 safe.
+- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
 - In doubt, there is no entry. **A missing entry says nothing about a CVE.**
 
-An entry can grow (a branch gets its fix later), gain or lose `uncertain_from`, or be withdrawn. Every withdrawal has its reason in `feed/withdrawn.json`, which is there for people: it is not signed, and a reader does not need it.
+An entry can grow (a branch gets its fix later), gain or lose `uncertain_from`, or be withdrawn. Every withdrawal, and every `uncertain_from` that goes away, has its reason in `feed/withdrawn.json`, which is there for people: it is not signed, and a reader does not need it.
 
 ## Stability
 

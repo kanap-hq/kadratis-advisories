@@ -3,15 +3,20 @@
 
 import { branchIsNewer, compareNumbers, compareVersions, inBranch, numbersOf } from './versions.mjs';
 
-const INSTALLED = /^v?(\d{1,9}(?:\.\d{1,9}){0,5})(.*)$/i;
+/** An optional `v`, one to six numbers, then a suffix. An epoch (`2:1.30.0`) or a seventh number is not readable. */
+const INSTALLED = /^v?(\d{1,9}(?:\.\d{1,9}){0,5})(?![\d:]|\.\d)(.*)$/i;
+const DAY = /^\d{4}-\d{2}-\d{2}/;
 
-/** `affected`, `fixed`, `not_concerned` or `to_confirm`. */
-export function verdict(entry, branch, installed) {
+/**
+ * `affected`, `fixed`, `not_concerned` or `to_confirm`. `branchReleased`: when the branch first came out,
+ * a day or an instant; `generatedAt`: that of the feed. Without them, no branch reads `not_concerned`.
+ */
+export function verdict(entry, branch, installed, { branchReleased, generatedAt } = {}) {
   const read = INSTALLED.exec(String(installed ?? '').trim());
   const key = numbersOf(String(branch ?? ''));
   if (entry.status !== 'confirmed' || !key || !read) return 'to_confirm';
   const version = numbersOf(read[1]);
-  if (!version) return 'to_confirm';
+  if (!inBranch(read[1], branch)) return 'to_confirm';
   const suffix = read[2];
   const fixed = [...entry.fixed].sort(compareVersions);
   const inThisBranch = fixed.filter((candidate) => inBranch(candidate, branch)).at(-1);
@@ -22,7 +27,10 @@ export function verdict(entry, branch, installed) {
     return 'fixed';
   }
   if (!branchIsNewer(branch, fixed.at(-1))) return 'to_confirm';
-  return reaches(key, entry.uncertain_from) ? 'to_confirm' : 'not_concerned';
+  if (reaches(key, entry.uncertain_from)) return 'to_confirm';
+  // A branch the robot had not seen when it wrote the feed: it can have been cut before the fix.
+  const [released, written] = [branchReleased, generatedAt].map((date) => DAY.exec(String(date ?? ''))?.[0]);
+  return released && written && released < written ? 'not_concerned' : 'to_confirm';
 }
 
 /** Whether the branch is `from`, holds it, or is newer. Without `from`, no branch is uncertain. */

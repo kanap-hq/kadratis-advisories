@@ -25,18 +25,33 @@ test('every example of FORMAT.md reads as written', () => {
   const feed = parse(decompress(read('feed.json.gz')));
   for (const example of JSON.parse(read('verdicts.json'))) {
     const entry = feed.fixes.find((fix) => fix.cve === example.cve && fix.product === example.product);
-    assert.equal(verdict(entry, example.branch, example.installed), example.verdict, JSON.stringify(example));
+    assert.equal(verdict(entry, example.branch, example.installed, { branchReleased: example.branch_released, generatedAt: feed.generated_at }), example.verdict, JSON.stringify(example));
   }
 });
 
 test('from uncertain_from on, a branch without a fixed version is never cleared', () => {
   const entry = { status: 'confirmed', fixed: ['12.9.3'], uncertain_from: '13.5' };
-  const read = (branch, installed) => verdict(entry, branch, installed);
+  const read = (branch, installed) => verdict(entry, branch, installed, { branchReleased: '2026-01-01', generatedAt: '2026-12-26T10:00:00Z' });
   assert.deepEqual([read('12.10', '12.10.0'), read('13.4', '13.4.9'), read('13.5', '13.5.0'), read('13.10', '13.10.0'), read('14', '14.0.0')],
     ['not_concerned', 'not_concerned', 'to_confirm', 'to_confirm', 'to_confirm']);
   // A reader that cuts its branches shorter: 13 holds 13.5.
   assert.equal(read('13', '13.2.0'), 'to_confirm');
   assert.deepEqual([read('12.9', '12.9.2'), read('12.9', '12.9.3')], ['affected', 'fixed']);
+});
+
+test('an installed version outside its branch, or unreadable, is never cleared', () => {
+  const read = (fixed, branch, installed) => verdict({ status: 'confirmed', fixed: [fixed] }, branch, installed, { branchReleased: '2026-01-01', generatedAt: '2026-12-26T10:00:00Z' });
+  for (const [fixed, branch, installed] of [
+    ['1.30.5', '1.30', '2:1.30.0-1'], ['1.30.5', '2', '2:1.30.0-1'], ['13.2.9', '13.2', '2024-05-01'], ['13.2.9', '13.5', '13.2.1'], ['13.2.9', '13.2', '13'],
+    ['13.2.9', '13.2', '13.20.1'], ['13.2.9', '13.2', '13.2.9.0.0.0.1'], ['13.2.9', '13.2', '13.2.1234567890'],
+  ]) assert.equal(read(fixed, branch, installed), 'to_confirm', installed);
+  assert.deepEqual(['13.2.9', 'v13.2.9', 'V13.2.10-1ubuntu2'].map((installed) => read('13.2.9', '13.2', installed)), ['fixed', 'fixed', 'fixed']);
+});
+
+test('a newer branch is cleared only when it was out the day before the feed was written', () => {
+  const read = (branchReleased, generatedAt = '2026-12-26T10:00:00Z') => verdict({ status: 'confirmed', fixed: ['13.2.9'] }, '13.5', '13.5.0', { branchReleased, generatedAt });
+  assert.deepEqual(['2026-12-25', '2026-12-26', '2026-12-27T00:00:00Z', undefined, 'soon'].map((day) => read(day)), ['not_concerned', 'to_confirm', 'to_confirm', 'to_confirm', 'to_confirm']);
+  assert.equal(read('2026-01-01', ''), 'to_confirm');
 });
 
 test('two fixed versions in one branch of the reader: the later one counts', () => {
