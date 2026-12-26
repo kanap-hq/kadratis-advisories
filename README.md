@@ -50,18 +50,19 @@ For a weakness in the signature, the workflow or the robot, use **Report a vulne
 
 A CVE enters the feed when all of this is true:
 
-1. The notes of a stable release name it, in full, in a passage that speaks of a fix or of security.
-2. Nothing in the notes leaves a doubt: a partial fix, a fix undone or completed later, a workaround, a test, a line of documentation, a link to another CVE, two releases of one branch that announce the same fix.
-3. CVE.org publishes the record, and the record names the product. The CVE of a library that the product ships belongs to that library.
-4. The record does not contradict the notes. Where both give versions and they differ, the entry stays out.
+1. The notes of a stable release name it, in full, and say close by that it is fixed: a word of repair, a "Security" list, or the announcement of a security release. The words "security" or "vulnerability" in a sentence are not enough.
+2. Nothing leaves a doubt, in the passage or in what leads to it (every title above, the introducing sentence, the items it sits under): a CVE not fixed yet, a known issue, a call to upgrade to another version, a partial fix, a fix undone or completed later, a workaround, a test, a line of documentation, a link to another CVE, two releases of one branch that announce the same fix.
+3. No higher version of the same branch was cut before the fix.
+4. CVE.org publishes the record, and the record names the product. The CVE of a library that the product ships belongs to that library.
+5. The record does not contradict the notes. Where both give versions and they differ, the entry stays out.
 
 A newer branch in doubt does not keep the entry out: the entry says from which branch it no longer knows (see below).
 
-Then, before publication: every version exists at the vendor, the quote is in the notes word for word, new addresses answer, the volume has not jumped, and nothing has left without a written reason. One failure stops the pass, and the previous file stays in place.
+Then, before publication: every version exists at the vendor, the quote is in the notes word for word, new addresses answer, the volume has not jumped, no product has lost most of its entries, and nothing has left without a written reason, not even a doubt. GitHub must hand over as many releases as it counts, and CVE.org every record it had. One failure stops the pass, and the previous file stays in place.
 
 ### Newer branches
 
-A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. When a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, the entry carries `uncertain_from`: from that branch on, a reader answers "to confirm". The field goes away when the vendor's notes or the CVE record settle the branch.
+A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. When a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, the entry carries `uncertain_from`: from that branch on, a reader answers "to confirm". The dates are those of the tags: a pre-release, or a version without a release page, counts. The field goes away when the vendor's notes settle the branch, or when the CVE record does: it bounds the versions, leaves none open, and was updated after the first stable release of the branch.
 
 Both limits come from the full release history of the products read, compared with the versions given by the NVD and CVE.org. Of the newer branches already open at the time of a fix, 42 out of 94 were affected. Of those opened within 90 days after it, 1 out of 276 was.
 
@@ -79,10 +80,27 @@ node check-freshness.mjs                                # exit code 1 when the p
 
 To add a product, describe it in `products.json`: its key in the Kadratis catalog, its repository, the pattern of its stable tags, its branches, and the names CVE records give it. The versions behind those names must be the numbers of the repository; a rebuild with its own numbers goes under `other_numbering`.
 
+## First run
+
+Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a scheduled pass fails: a feed that was lost must not pass for a first run.
+
 ## When a pass fails
 
-- **Unusual volume.** Read the counts in the log. If the change is real, run the *Feed* workflow by hand with *accept_volume*.
+- **Unusual volume, or most entries of a product left.** Read the counts in the log, printed before the failure. If the change is real, run the *Feed* workflow by hand with *accept_volume*.
 - **A repository changed its name.** Check that it is the same project, then update `products.json`.
-- **A wrong signature on the feed in place.** Someone changed the file outside the workflow. Restore the last commit of the robot.
+- **A wrong signature on the feed in place, or a missing feed.** Someone changed the files outside the workflow. Restore the last commit of the robot.
+- **Fewer releases than GitHub counts, or a record CVE.org no longer finds.** A source is failing. The next pass tries again; look into it when it lasts more than a day.
 
-The signing key lives in the `publish` environment, and one step of one job reads it. To move to the backup key, replace the secret `FEED_SIGNING_KEY`: readers already accept it. Then publish a new backup key in `keys/`, and in the readers.
+## The signing key
+
+It lives in the `publish` environment, and one step of one job reads it.
+
+**It is lost.** Replace the secret `FEED_SIGNING_KEY` with the backup key: readers already accept it. Then publish a new backup key in `keys/`, and in the readers.
+
+**It is stolen.** Whoever holds it can sign a false feed, and readers accept both keys until they are updated. The signature then protects nobody by itself: a false feed still has to reach a reader, through this repository or a mirror.
+
+1. Disable the *Feed* workflow, and check that the last commits of `feed/` come from it. Restore the last good one.
+2. Replace the secret with the backup key, remove the stolen public key from `keys/`, and enable the workflow again.
+3. Release a version of each reader without the stolen key, with a new backup key. Until an installation updates, it still accepts what the stolen key signs.
+4. Say so publicly: a security advisory on this repository, with the date from which the key was exposed, and the version of the readers that no longer accepts it.
+5. Find how it left, and renew every other secret kept in the same place.
