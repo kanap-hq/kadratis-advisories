@@ -106,3 +106,10 @@ It lives in the `publish` environment, and one step of one job reads it.
 4. Release a version of each reader without the stolen key, with a new backup key. Until an installation updates, it still accepts what the stolen key signs.
 5. Say so publicly: a security advisory on this repository, with the date from which the key was exposed, and the version of the readers that no longer accepts it.
 6. Find how it left, and renew every other secret kept in the same place.
+
+## License
+
+- **The robot** (every file but the ones below): [AGPL v3](LICENSE), like Kadratis.
+- **The data** (`feed/`, `example/` and `products.json`): [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
+
+These conditions apply when you share the data: using it inside your company asks for nothing. The passages quoted from release notes belong to their publishers.

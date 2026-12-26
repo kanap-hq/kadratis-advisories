@@ -186,3 +186,7 @@ The same entry is the same bytes from one pass to the next: one entry per line, 
 | `example/verdicts.json` | Installed versions and the verdict each one must get |
 
 The example is signed with a throwaway key whose private half was destroyed. That key signs nothing else, and a reader must never accept it in production.
+
+## License
+
+The data are under [CC BY-SA 4.0](LICENSE-DATA): see [License](README.md#license) for what it asks.
