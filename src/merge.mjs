@@ -7,6 +7,8 @@ import { keyOf } from './feed.mjs';
 /** Each reason in words, for `feed/withdrawn.json`. */
 export const REASONS = {
   not_affected: 'The notes say the product is not affected.',
+  affected: 'The notes say this release is affected, or ask to upgrade.',
+  conditional: 'The fix depends on a setting or on an edition.',
   not_fixed: 'The notes speak of the CVE as not fixed.',
   later: 'The notes announce the fix for later.',
   partial: 'The notes speak of a partial, completed or bypassed fix.',
