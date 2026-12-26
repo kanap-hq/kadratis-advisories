@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { generateKeyPairSync } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { compress, instant, serialize } from '../src/feed.mjs';
+import { publicKey, sign, verify } from '../src/signature.mjs';
+
+/** Throwaway keys, made for each run and never written but in the temporary folder. */
+function newKey(type = 'ed25519') {
+  const { publicKey: open, privateKey } = generateKeyPairSync(type, type === 'rsa' ? { modulusLength: 2048 } : {});
+  return { open: open.export({ type: 'spki', format: 'pem' }), secret: privateKey.export({ type: 'pkcs8', format: 'pem' }) };
+}
+const [current, backup, stranger] = [newKey(), newKey(), newKey()];
+const keys = [publicKey(current.open), publicKey(backup.open)];
+const bytes = Buffer.from('the exact bytes');
+
+test('both keys are accepted, no other', () => {
+  for (const { secret } of [current, backup]) assert.ok(verify(bytes, sign(bytes, secret, keys), keys));
+  const foreign = sign(bytes, stranger.secret, [publicKey(stranger.open)]);
+  assert.equal(verify(bytes, foreign, keys), false);
+  assert.throws(() => sign(bytes, stranger.secret, keys), /matches none/);
+});
+
+test('one changed byte, or a signature written otherwise, is refused', () => {
+  const signature = sign(bytes, current.secret, keys);
+  assert.equal(verify(Buffer.from('the exact byteS'), signature, keys), false);
+  for (const wrong of ['', 'x', signature.slice(4), `${signature}${signature}`, Buffer.alloc(64).toString('base64')]) assert.equal(verify(bytes, wrong, keys), false);
+});
+
+test('a key of another kind is refused, and an error never shows the key', () => {
+  const rsa = newKey('rsa');
+  assert.throws(() => publicKey(rsa.open), /Ed25519/);
+  assert.throws(() => publicKey(current.secret), /Not a public key/);
+  assert.throws(() => sign(bytes, rsa.secret, keys), /not an Ed25519/);
+  const broken = current.secret.replace('MC4', 'XXX');
+  assert.throws(() => sign(bytes, broken, keys), (error) => error.message === 'The signing key cannot be read' && !error.cause);
+});
+
+// The commands, run in a copy of the repository.
+const root = mkdtempSync(join(tmpdir(), 'advisories-'));
+test.after(() => rmSync(root, { recursive: true, force: true }));
+for (const name of ['src', 'products.json', 'package.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
+mkdirSync(join(root, 'keys'));
+writeFileSync(join(root, 'keys/current.pub.pem'), current.open);
+writeFileSync(join(root, 'keys/backup.pub.pem'), backup.open);
+
+const run = (script, args = [], env = {}) => new Promise((done) => {
+  execFile(process.execPath, [join(root, script), ...args], { env: { PATH: process.env.PATH, ...env } }, (error, stdout, stderr) => done({ code: error?.code ?? 0, output: stdout + stderr }));
+});
+const entry = {
+  cve: 'CVE-2026-1000', product: 'server', fixed: ['2.1.4'], status: 'confirmed', method: 'release_notes', added_at: '2026-12-26T10:00:00Z',
+  source_url: 'https://github.com/acme/server/releases/tag/v2.1.4', quote: 'fix CVE-2026-1000',
+};
+const prepare = (text, withdrawn = '[]\n') => {
+  mkdirSync(join(root, 'out'), { recursive: true });
+  writeFileSync(join(root, 'out/feed.json'), text);
+  writeFileSync(join(root, 'out/withdrawn.json'), withdrawn);
+};
+const minutesAgo = (minutes) => instant(new Date(Date.now() - minutes * 60_000));
+const out = join(root, 'out');
+
+test('sign, then verify; a failure leaves the previous feed in place', async () => {
+  prepare(serialize({ generated_at: minutesAgo(30), fixes: [entry] }));
+  const missing = await run('sign.mjs', [out]);
+  assert.equal(missing.code, 2);
+  const foreign = await run('sign.mjs', [out], { FEED_SIGNING_KEY: stranger.secret });
+  assert.notEqual(foreign.code, 0);
+  assert.equal(existsSync(join(root, 'feed/feed.json.gz')), false);
+
+  const signed = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret });
+  assert.equal(signed.code, 0, signed.output);
+  for (const line of current.secret.split('\n').slice(1, -2)) for (const { output } of [missing, foreign, signed]) assert.ok(!output.includes(line));
+  assert.equal((await run('verify.mjs')).code, 0);
+
+  const before = readFileSync(join(root, 'feed/feed.json.gz'));
+  for (const text of [
+    serialize({ generated_at: minutesAgo(1), fixes: [] }), // an entry leaves without a reason
+    `${serialize({ generated_at: minutesAgo(1), fixes: [entry] })} `, // not written our way
+    serialize({ generated_at: minutesAgo(60), fixes: [entry] }), // older than the one in place
+    '{"format":1}',
+  ]) {
+    prepare(text);
+    assert.notEqual((await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret })).code, 0, text.slice(0, 80));
+    assert.deepEqual(readFileSync(join(root, 'feed/feed.json.gz')), before);
+  }
+  prepare(serialize({ generated_at: minutesAgo(1), fixes: [entry] }));
+  assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
+  assert.equal((await run('verify.mjs')).code, 0);
+});
+
+test('the example of FORMAT.md verifies with its test key only', async () => {
+  const example = new URL('../example/', import.meta.url).pathname;
+  assert.equal((await run('verify.mjs', [join(example, 'feed.json.gz'), join(example, 'test-key.pub.pem')])).code, 0);
+  assert.equal((await run('verify.mjs', [join(example, 'feed.json.gz')])).code, 1);
+});
+
+test('freshness: 0 when recent, 1 after 24 hours, 2 when unreadable or badly signed', async (t) => {
+  const files = new Map();
+  const put = (name, hours, secret = current.secret) => {
+    const packed = compress(serialize({ generated_at: minutesAgo(hours * 60), fixes: [entry] }));
+    files.set(`/${name}`, packed);
+    files.set(`/${name}.sig`, sign(packed, secret, [publicKey(current.open), publicKey(stranger.open)]));
+  };
+  put('recent', 7);
+  put('old', 25);
+  put('foreign', 1, stranger.secret);
+  const server = createServer((request, response) => {
+    const body = files.get(request.url);
+    response.writeHead(body ? 200 : 404).end(body);
+  });
+  await new Promise((ready) => { server.listen(0, '127.0.0.1', ready); });
+  t.after(() => server.close());
+  const code = async (name) => (await run('check-freshness.mjs', [`http://127.0.0.1:${server.address().port}/${name}`])).code;
+  assert.deepEqual([await code('recent'), await code('old'), await code('foreign'), await code('absent')], [0, 1, 2, 2]);
+});

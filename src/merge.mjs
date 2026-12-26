@@ -1,0 +1,62 @@
+// Puts the entries of this pass next to those of the previous file.
+// Nothing disappears silently: an entry, or a version of an entry, that leaves is written in the
+// list of withdrawals with its reason.
+
+import { keyOf } from './feed.mjs';
+
+/** Each reason in words, for `feed/withdrawn.json`. */
+export const REASONS = {
+  not_affected: 'The notes say the product is not affected.',
+  not_fixed: 'The notes speak of the CVE as not fixed.',
+  later: 'The notes announce the fix for later.',
+  partial: 'The notes speak of a partial, completed or bypassed fix.',
+  undone: 'The notes speak of a fix undone, or of a regression.',
+  workaround: 'The notes speak of a workaround or a mitigation.',
+  not_code: 'The notes speak of a test or of documentation.',
+  earlier_fix: 'A later release comes back on the fix.',
+  other_component: 'The notes speak of a chart or of a base image.',
+  fixed_elsewhere: 'The notes place the fix in another release.',
+  hidden_characters: 'The passage holds hidden characters.',
+  link_to_another_cve: 'The passage links to another CVE than the one it names.',
+  no_fix_wording: 'The notes name the CVE without speaking of a fix.',
+  named_twice_in_a_branch: 'Two releases of one branch announce the same fix.',
+  record_not_published: 'CVE.org does not publish the record any more.',
+  record_rejected: 'CVE.org rejected the CVE.',
+  record_names_another_product: 'The CVE record does not name the product.',
+  record_unreadable: 'The CVE record gives versions that cannot be compared.',
+  record_disagrees: 'The CVE record contradicts the notes.',
+  newer_branch_in_doubt: 'A newer branch opened too close to the fix, and its notes do not say whether it holds it.',
+  no_longer_named: 'The notes of the release no longer name the CVE, or the release is gone.',
+  product_removed: 'The robot no longer reads this product.',
+};
+
+/**
+ * `previous`: the feed in place, or null. `entries`: those of this pass, without `added_at`.
+ * `reasons`: key → why a CVE was set aside in this pass. `withdrawn`: the list so far.
+ * Returns the next `fixes` and the next list of withdrawals.
+ */
+export function merge({ previous, entries, reasons, products, withdrawn, now }) {
+  const before = new Map((previous?.fixes ?? []).map((entry) => [keyOf(entry), entry]));
+  const firstAdded = new Map(withdrawn.map((item) => [keyOf(item), item.added_at]));
+  const current = new Map(entries.map((entry) => [keyOf(entry), entry]));
+  const left = [];
+
+  const fixes = entries.map((entry) => {
+    const key = keyOf(entry);
+    const old = before.get(key);
+    const gone = old ? old.fixed.filter((version) => !entry.fixed.includes(version)) : [];
+    if (gone.length > 0) left.push(withdrawal(old, gone, 'no_longer_named', now));
+    return { ...entry, added_at: old?.added_at ?? firstAdded.get(key) ?? now };
+  });
+  for (const [key, old] of before) {
+    if (current.has(key)) continue;
+    const reason = !Object.hasOwn(products, old.product) ? 'product_removed' : reasons.get(key) ?? 'no_longer_named';
+    left.push(withdrawal(old, old.fixed, reason, now));
+  }
+  left.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));
+  return { fixes, withdrawn: [...withdrawn, ...left] };
+}
+
+function withdrawal(entry, fixed, reason, now) {
+  return { cve: entry.cve, product: entry.product, fixed, withdrawn_at: now, reason, explanation: REASONS[reason], added_at: entry.added_at };
+}

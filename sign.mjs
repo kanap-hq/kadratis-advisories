@@ -1,0 +1,36 @@
+// Signs the feed prepared by build.mjs and puts it in place: node sign.mjs <folder>
+// The private key comes from FEED_SIGNING_KEY. It is never written, nor printed.
+
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const pem = process.env.FEED_SIGNING_KEY;
+delete process.env.FEED_SIGNING_KEY;
+const folder = process.argv[2];
+if (!folder || !pem) {
+  console.error('Usage: FEED_SIGNING_KEY=… node sign.mjs <folder>');
+  process.exit(2);
+}
+
+const { checkContinuity, checkVolume } = await import('./src/checks.mjs');
+const { compress, parse, serialize } = await import('./src/feed.mjs');
+const { readPrevious, ROOT, writeWithdrawn } = await import('./src/place.mjs');
+const { readPublicKeys, sign } = await import('./src/signature.mjs');
+
+const text = readFileSync(join(resolve(folder), 'feed.json'), 'utf8');
+const withdrawn = JSON.parse(readFileSync(join(resolve(folder), 'withdrawn.json'), 'utf8'));
+const previous = readPrevious();
+const next = parse(text);
+// What is signed is what this repository writes, byte for byte: nothing else can travel in the file.
+if (serialize(next) !== text) throw new Error('The feed is not written the way this repository writes it');
+if (Math.abs(Date.now() - Date.parse(next.generated_at)) > 6 * 60 * 60 * 1000) throw new Error('The feed was not prepared by this pass');
+checkContinuity(previous, next, withdrawn);
+checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
+
+const bytes = compress(text);
+const signature = sign(bytes, pem, readPublicKeys(new URL('keys/', ROOT)));
+mkdirSync(new URL('feed/', ROOT), { recursive: true });
+writeFileSync(new URL('feed/feed.json.gz', ROOT), bytes);
+writeFileSync(new URL('feed/feed.json.gz.sig', ROOT), signature);
+writeFileSync(new URL('feed/withdrawn.json', ROOT), writeWithdrawn(withdrawn));
+console.log(`Signed: ${next.fixes.length} entries, ${bytes.length} bytes.`);

@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkVolume } from '../src/checks.mjs';
+import { compress, decompress, parse, serialize } from '../src/feed.mjs';
+import { merge } from '../src/merge.mjs';
+
+const T1 = '2026-12-26T10:00:00Z';
+const T2 = '2026-12-26T16:00:00Z';
+const bare = (number, fixed = ['2.1.4']) => ({
+  cve: `CVE-2026-${number}`, product: 'server', fixed, status: 'confirmed', method: 'release_notes',
+  source_url: 'https://github.com/acme/server/releases/tag/v2.1.4', quote: `- Security: fix CVE-2026-${number}`,
+});
+const entry = (number, fixed) => ({ ...bare(number, fixed), added_at: T1 });
+const feed = (fixes, at = T1) => ({ generated_at: at, fixes });
+const pass = (previous, entries, reasons = new Map(), withdrawn = []) => merge({ previous, entries, reasons, products: { server: {} }, withdrawn, now: T2 });
+
+test('the same entry is the same line, whatever the order it came in', () => {
+  const a = serialize(feed([entry(20000), entry(9999), entry(10000)])).split('\n');
+  const b = serialize(feed([entry(10000), entry(20000), entry(9999)], T2)).split('\n');
+  assert.deepEqual(a.slice(1), b.slice(1));
+  assert.deepEqual(parse(a.join('\n')).fixes.map(({ cve }) => cve), ['CVE-2026-9999', 'CVE-2026-10000', 'CVE-2026-20000']);
+  assert.deepEqual(compress(a.join('\n')), compress(a.join('\n')));
+  assert.equal(decompress(compress(a.join('\n'))), a.join('\n'));
+});
+
+test('a feed that breaks the format is refused, without quoting its text', () => {
+  const good = JSON.parse(serialize(feed([entry(1000)])));
+  assert.ok(parse(JSON.stringify(good)));
+  assert.throws(() => parse(JSON.stringify({ ...good, format: 2 })), /Unknown feed format/);
+  for (const change of [
+    { cve: 'cve-2026-1000' }, { product: '../x' }, { fixed: [] }, { fixed: ['v2.1.4'] }, { fixed: ['2.1.4-rc1'] }, { fixed: ['2.1.4', '2.0.9'] }, { fixed: ['2.1.4', '2.1.4'] },
+    { status: 'sure' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
+    { source_url: 'https://github.com/a/b/releases/tag/v1"onclick' }, { quote: 'fix CVE-2026-10001' }, { quote: `CVE-2026-1000 ${'x'.repeat(500)}` }, { quote: 'CVE-2026-1000\n::error::SECRET' }, { quote: 'CVE-2026-1000 \u202eSECRET' },
+  ]) {
+    assert.throws(() => parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], ...change }] })), (error) => /not valid/.test(error.message) && !/SECRET/.test(error.message), JSON.stringify(change));
+  }
+  assert.throws(() => parse(JSON.stringify({ ...good, fixes: [good.fixes[0], good.fixes[0]] })), /repeats/);
+});
+
+test('added_at stays when an entry grows, leaves or comes back', () => {
+  const previous = feed([entry(1000), entry(1001)]);
+  const grown = pass(previous, [bare(1000, ['2.0.9', '2.1.4'])], new Map([['server CVE-2026-1001', 'record_disagrees']]));
+  assert.deepEqual(grown.fixes.map((fix) => fix.added_at), [T1]);
+  assert.deepEqual(grown.withdrawn.map(({ cve, reason, withdrawn_at: at }) => [cve, reason, at]), [['CVE-2026-1001', 'record_disagrees', T2]]);
+  assert.ok(grown.withdrawn[0].explanation);
+  const back = merge({ previous: feed(grown.fixes, T2), entries: [bare(1001)], reasons: new Map(), products: { server: {} }, withdrawn: grown.withdrawn, now: '2026-12-27T10:00:00Z' });
+  assert.equal(back.fixes[0].added_at, T1);
+  assert.equal(pass(previous, [bare(1002)]).fixes[0].added_at, T2);
+});
+
+test('nothing leaves without a reason, not even one version of an entry', () => {
+  const previous = feed([entry(1000, ['2.0.9', '2.1.4'])]);
+  const next = pass(previous, [bare(1000, ['2.1.4'])]);
+  assert.deepEqual(next.withdrawn[0].fixed, ['2.0.9']);
+  checkContinuity(previous, feed(next.fixes, T2), next.withdrawn);
+  assert.throws(() => checkContinuity(previous, feed(next.fixes, T2), []), /without a reason/);
+  assert.throws(() => checkContinuity(previous, feed([], T2), next.withdrawn), /without a reason/);
+  assert.throws(() => checkContinuity(previous, feed([{ ...entry(1000, ['2.0.9', '2.1.4']), added_at: T2 }], T2), []), /added_at moved/);
+  assert.throws(() => checkContinuity(previous, previous, []), /not later/);
+});
+
+test('a sudden wave stops the pass, unless a person accepts it', () => {
+  const many = (count) => feed(Array.from({ length: count }, (_, i) => entry(10000 + i)));
+  assert.throws(() => checkVolume(many(300), many(600), false), /300 fixed versions added/);
+  assert.throws(() => checkVolume(many(300), many(200), false), /100 fixed versions removed/);
+  checkVolume(many(300), many(340), false);
+  checkVolume(many(300), many(600), true);
+  checkVolume(null, many(600), false);
+});
+
+test('a version the vendor never released, or a quote it never wrote, stops the pass', () => {
+  const product = { stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$' };
+  const release = { tag: 'v2.1.4', prerelease: false, url: bare(1000).source_url, notes: 'x\n- Security: fix CVE-2026-1000\ny' };
+  const sources = (releases, tags = ['v2.1.4']) => new Map([['server', { product, releases, tags }]]);
+  checkAgainstReleases([entry(1000)], sources([release]));
+  assert.throws(() => checkAgainstReleases([entry(1000, ['2.1.5'])], sources([release])), /not a release/);
+  assert.throws(() => checkAgainstReleases([entry(1000)], sources([release], [])), /not a release/);
+  assert.throws(() => checkAgainstReleases([entry(1000)], sources([{ ...release, notes: 'fix CVE-2026-10001' }])), /do not name/);
+  assert.throws(() => checkAgainstReleases([{ ...entry(1000), quote: 'Fixed CVE-2026-1000' }], sources([release])), /quote is not in the notes/);
+  assert.throws(() => checkAgainstReleases([{ ...entry(1000), source_url: `${release.url}0` }], sources([release])), /source is not/);
+});
+
+test('a new address must answer', async () => {
+  const asked = [];
+  const request = (status) => async (url) => { asked.push(url); return status; };
+  await checkLinks(null, feed([entry(1000)]), request(200));
+  await checkLinks(feed([entry(1000)]), feed([entry(1000)]), request(404));
+  assert.equal(asked.length, 1);
+  await assert.rejects(checkLinks(null, feed([entry(1000)]), request(404)), /answers 404/);
+});
