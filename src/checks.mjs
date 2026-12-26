@@ -2,7 +2,7 @@
 
 import { keyOf, namesCve } from './feed.mjs';
 import { REASONS } from './merge.mjs';
-import { versionOfTag } from './entries.mjs';
+import { historyOf, versionOfTag } from './entries.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
 export const USUAL = { added: 150, removed: 40, share: 0.2 };
@@ -19,6 +19,8 @@ export function checkAgainstReleases(fixes, sources) {
       if (!release) throw new Error(`${keyOf(entry)}: ${version} is not a release of the vendor`);
       if (!namesCve(release.notes, entry.cve)) throw new Error(`${keyOf(entry)}: the notes of ${version} do not name the CVE`);
     }
+    // The doubt bears on a branch the vendor opened, cut as the catalog cuts it.
+    if (entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
     const quoted = stable.find((candidate) => candidate.url === entry.source_url);
     if (!quoted || !entry.fixed.includes(versionOfTag(product, quoted.tag))) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
     if (!quoted.notes.includes(entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);

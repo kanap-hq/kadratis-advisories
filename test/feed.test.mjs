@@ -29,11 +29,12 @@ test('a feed that breaks the format is refused, without quoting its text', () =>
   assert.throws(() => parse(JSON.stringify({ ...good, format: 2 })), /Unknown feed format/);
   for (const change of [
     { cve: 'cve-2026-1000' }, { product: '../x' }, { fixed: [] }, { fixed: ['v2.1.4'] }, { fixed: ['2.1.4-rc1'] }, { fixed: ['2.1.4', '2.0.9'] }, { fixed: ['2.1.4', '2.1.4'] },
-    { status: 'sure' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
+    { status: 'sure' }, { uncertain_from: null }, { uncertain_from: '' }, { uncertain_from: 2.2 }, { uncertain_from: 'v2.2' }, { uncertain_from: '2.1' }, { uncertain_from: '2.0' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
     { source_url: 'https://github.com/a/b/releases/tag/v1"onclick' }, { quote: 'fix CVE-2026-10001' }, { quote: `CVE-2026-1000 ${'x'.repeat(500)}` }, { quote: 'CVE-2026-1000\n::error::SECRET' }, { quote: 'CVE-2026-1000 \u202eSECRET' },
   ]) {
     assert.throws(() => parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], ...change }] })), (error) => /not valid/.test(error.message) && !/SECRET/.test(error.message), JSON.stringify(change));
   }
+  assert.equal(parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], uncertain_from: '2.2' }] })).fixes[0].uncertain_from, '2.2');
   assert.throws(() => parse(JSON.stringify({ ...good, fixes: [good.fixes[0], good.fixes[0]] })), /repeats/);
 });
 
@@ -46,6 +47,15 @@ test('added_at stays when an entry grows, leaves or comes back', () => {
   const back = merge({ previous: feed(grown.fixes, T2), entries: [bare(1001)], reasons: new Map(), products: { server: {} }, withdrawn: grown.withdrawn, now: '2026-12-27T10:00:00Z' });
   assert.equal(back.fixes[0].added_at, T1);
   assert.equal(pass(previous, [bare(1002)]).fixes[0].added_at, T2);
+});
+
+test('uncertain_from comes and goes with the notes, and moves nothing else', () => {
+  const previous = feed([entry(1000)]);
+  const doubtful = pass(previous, [{ ...bare(1000), uncertain_from: '2.2' }]);
+  assert.deepEqual([doubtful.fixes[0].added_at, doubtful.fixes[0].uncertain_from, doubtful.withdrawn], [T1, '2.2', []]);
+  const settled = pass(feed(doubtful.fixes), [bare(1000, ['2.1.4', '2.2.1'])]);
+  assert.ok(!('uncertain_from' in settled.fixes[0]));
+  assert.deepEqual([settled.fixes[0].added_at, settled.withdrawn], [T1, []]);
 });
 
 test('nothing leaves without a reason, not even one version of an entry', () => {
@@ -69,13 +79,16 @@ test('a sudden wave stops the pass, unless a person accepts it', () => {
 });
 
 test('a version the vendor never released, or a quote it never wrote, stops the pass', () => {
-  const product = { stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$' };
-  const release = { tag: 'v2.1.4', prerelease: false, url: bare(1000).source_url, notes: 'x\n- Security: fix CVE-2026-1000\ny' };
+  const product = { stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['2.1'] };
+  const release = { publishedAt: T1, tag: 'v2.1.4', prerelease: false, url: bare(1000).source_url, notes: 'x\n- Security: fix CVE-2026-1000\ny' };
   const sources = (releases, tags = ['v2.1.4']) => new Map([['server', { product, releases, tags }]]);
   checkAgainstReleases([entry(1000)], sources([release]));
   assert.throws(() => checkAgainstReleases([entry(1000, ['2.1.5'])], sources([release])), /not a release/);
   assert.throws(() => checkAgainstReleases([entry(1000)], sources([release], [])), /not a release/);
   assert.throws(() => checkAgainstReleases([entry(1000)], sources([{ ...release, notes: 'fix CVE-2026-10001' }])), /do not name/);
+  const doubtful = [{ ...entry(1000), uncertain_from: '2.2' }];
+  checkAgainstReleases(doubtful, sources([release, { ...release, tag: 'v2.2.0', url: 'x' }], ['v2.1.4', 'v2.2.0']));
+  assert.throws(() => checkAgainstReleases(doubtful, sources([release])), /2\.2 is not a branch/);
   assert.throws(() => checkAgainstReleases([{ ...entry(1000), quote: 'Fixed CVE-2026-1000' }], sources([release])), /quote is not in the notes/);
   assert.throws(() => checkAgainstReleases([{ ...entry(1000), source_url: `${release.url}0` }], sources([release])), /source is not/);
 });

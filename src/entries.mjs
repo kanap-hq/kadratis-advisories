@@ -91,8 +91,11 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
     source_url: source.url,
     quote: source.quote,
   };
-  const reason = contradiction(entry, blocks, history) ?? newerBranchInDoubt(entry, ordered.at(-1), blocks, history);
-  return reason ? { reason } : { entry };
+  // Judged without `uncertain_from`: a branch in doubt never excuses a record that contradicts the notes.
+  const reason = contradiction(entry, blocks, history);
+  if (reason) return { reason };
+  const uncertain = uncertainFrom(ordered.at(-1), blocks, history);
+  return { entry: uncertain ? { ...entry, uncertain_from: uncertain } : entry };
 }
 
 /** What the record says of `version`: any block that says `affected` wins, then `unreadable`. */
@@ -118,17 +121,19 @@ function contradiction(entry, blocks, history) {
   return null;
 }
 
-/** A reader takes every branch newer than the list as not concerned. This holds only when it was cut after the fix. */
-function newerBranchInDoubt(entry, last, blocks, history) {
+/**
+ * A reader takes a branch newer than the list as not concerned. This holds only when it was cut after
+ * the fix. Returns the oldest newer branch that leaves a doubt, or null.
+ */
+function uncertainFrom(last, blocks, history) {
   const fixedAt = Date.parse(last.publishedAt);
+  const doubtful = [];
   for (const [branch, openedAt] of history.opened) {
     if (!branchIsNewer(branch, last.version)) continue;
     if (openedAt !== null && openedAt > fixedAt + CUT_MARGIN_DAYS * DAY) continue;
     const releases = history.versions.filter((version) => history.branch(version) === branch);
-    // Only pre-releases so far: nobody reads a verdict on them.
-    if (releases.length === 0) continue;
     const cleared = blocks.some(isBounded) && releases.every((version) => recordStatus(blocks, version) === null);
-    if (!cleared) return 'newer_branch_in_doubt';
+    if (!cleared) doubtful.push(branch);
   }
-  return null;
+  return doubtful.sort(compareVersions)[0] ?? null;
 }

@@ -54,13 +54,14 @@ A CVE enters the feed when all of this is true:
 2. Nothing in the notes leaves a doubt: a partial fix, a fix undone or completed later, a workaround, a test, a line of documentation, a link to another CVE, two releases of one branch that announce the same fix.
 3. CVE.org publishes the record, and the record names the product. The CVE of a library that the product ships belongs to that library.
 4. The record does not contradict the notes. Where both give versions and they differ, the entry stays out.
-5. No newer branch is in doubt (see below).
+
+A newer branch in doubt does not keep the entry out: the entry says from which branch it no longer knows (see below).
 
 Then, before publication: every version exists at the vendor, the quote is in the notes word for word, new addresses answer, the volume has not jumped, and nothing has left without a written reason. One failure stops the pass, and the previous file stays in place.
 
 ### Newer branches
 
-A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. So an entry stays out when a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, unless the CVE record itself clears it.
+A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. When a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, the entry carries `uncertain_from`: from that branch on, a reader answers "to confirm". The field goes away when the vendor's notes or the CVE record settle the branch.
 
 Both limits come from the full release history of the products read, compared with the versions given by the NVD and CVE.org. Of the newer branches already open at the time of a fix, 42 out of 94 were affected. Of those opened within 90 days after it, 1 out of 276 was.
 

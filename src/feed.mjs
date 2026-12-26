@@ -1,7 +1,7 @@
 // The feed as text: written always the same way, and refused when it breaks FORMAT.md.
 
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { compareVersions, FIXED_VERSION } from './versions.mjs';
+import { branchIsNewer, compareVersions, FIXED_VERSION } from './versions.mjs';
 import { QUOTE_LIMIT } from './notes.mjs';
 
 export const FORMAT = 1;
@@ -12,7 +12,7 @@ export const CVE_ID = /^CVE-\d{4}-\d{4,19}$/;
 export const PRODUCT_KEY = /^[a-z0-9][a-z0-9-]*$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 const RELEASE_PAGE = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/releases\/tag\/[A-Za-z0-9._%+/-]+$/;
-const FIELDS = ['cve', 'product', 'fixed', 'status', 'method', 'added_at', 'source_url', 'quote'];
+const FIELDS = ['cve', 'product', 'fixed', 'uncertain_from', 'status', 'method', 'added_at', 'source_url', 'quote'];
 
 export const keyOf = (entry) => `${entry.product} ${entry.cve}`;
 
@@ -58,6 +58,10 @@ function problemOf(entry) {
   if (!Array.isArray(entry.fixed) || entry.fixed.length < 1 || entry.fixed.length > 50) return 'fixed';
   if (!entry.fixed.every((version) => typeof version === 'string' && FIXED_VERSION.test(version))) return 'fixed';
   if (entry.fixed.some((version, i) => i > 0 && compareVersions(entry.fixed[i - 1], version) >= 0)) return 'fixed, out of order';
+  if (Object.hasOwn(entry, 'uncertain_from')) {
+    const from = entry.uncertain_from;
+    if (typeof from !== 'string' || !FIXED_VERSION.test(from) || !branchIsNewer(from, entry.fixed.at(-1))) return 'uncertain_from';
+  }
   if (entry.status !== 'confirmed' && entry.status !== 'to_confirm') return 'status';
   if (typeof entry.method !== 'string' || !/^[a-z_]{1,40}$/.test(entry.method)) return 'method';
   if (!isInstant(entry.added_at)) return 'added_at';

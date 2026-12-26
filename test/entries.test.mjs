@@ -58,22 +58,31 @@ test('a record that contradicts the notes wins: Node.js 22.23.5 announced a fix 
   assert.ok(run(releases, { cveRecord: record([{ version: '2.1.0', lessThan: '2.1.4', status: 'affected' }]) }).entry);
 });
 
-test('a newer branch that may lack the fix keeps the entry out', () => {
+test('a newer branch that may lack the fix is uncertain, until the notes settle it', () => {
+  const from = (...args) => { const { entry, reason } = run(...args); assert.equal(reason, undefined); return entry.uncertain_from; };
   const old = release('v2.0.9', '06-01', fix);
-  // 2.1 was open before the fix and says nothing.
-  assert.equal(run([...base, old]).reason, 'newer_branch_in_doubt');
+  // 2.1 was open before the fix and says nothing. The doubt starts at the oldest such branch.
+  assert.equal(from([...base, old]), '2.1');
+  assert.equal(from([...base, old, release('v2.2.0', '06-11')]), '2.1');
   // 2.2 opens ten days after the fix: it may have been cut before.
   const both = [...base, old, release('v2.1.4', '06-01', fix)];
-  assert.equal(run([...both, release('v2.2.0', '06-11')]).reason, 'newer_branch_in_doubt');
-  assert.ok(run([...both, release('v2.2.0', '09-11')]).entry);
-  // Its first candidate came out before the fix.
-  assert.equal(run([...both, release('v2.2.0-rc1', '05-20', '', true), release('v2.2.0', '09-11')]).reason, 'newer_branch_in_doubt');
+  assert.equal(from([...both, release('v2.2.0', '06-11')]), '2.2');
+  assert.equal(from([...both, release('v2.2.0', '09-11')]), undefined);
+  // Its first candidate came out before the fix, and the final release is there, or still to come.
+  assert.equal(from([...both, release('v2.2.0-rc1', '05-20', '', true), release('v2.2.0', '09-11')]), '2.2');
+  assert.equal(from([...both, release('v2.2.0-rc1', '05-20', '', true)]), '2.2');
   // A tag nobody dated.
-  assert.equal(run(both, { extraTags: ['v2.2.0'] }).reason, 'newer_branch_in_doubt');
+  assert.equal(from(both, { extraTags: ['v2.2.0'] }), '2.2');
   // Its own notes settle it, and so does a record that bounds the versions.
-  assert.deepEqual(run([...both, release('v2.2.0', '06-11', fix)]).entry.fixed, ['2.0.9', '2.1.4', '2.2.0']);
+  const settled = run([...both, release('v2.2.0', '06-11'), release('v2.2.1', '06-20', fix)]).entry;
+  assert.deepEqual([settled.fixed, settled.uncertain_from], [['2.0.9', '2.1.4', '2.2.1'], undefined]);
   const bounded = record([{ version: '2.0.0', lessThan: '2.0.9', status: 'affected' }, { version: '2.1.0', lessThan: '2.1.4', status: 'affected' }]);
-  assert.ok(run([...both, release('v2.2.0', '06-11')], { cveRecord: bounded }).entry);
+  assert.equal(from([...both, release('v2.2.0', '06-11')], { cveRecord: bounded }), undefined);
+});
+
+test('a branch in doubt does not excuse a record that contradicts the notes', () => {
+  const affected = record([{ version: '2.0.0', lessThan: '2.0.9', status: 'affected' }, { version: '2.1.0', lessThan: '2.1.4', status: 'affected' }]);
+  assert.equal(run([...base, release('v2.0.9', '06-01', fix)], { cveRecord: affected }).reason, 'record_disagrees');
 });
 
 test('the ways a CVE record writes versions', () => {

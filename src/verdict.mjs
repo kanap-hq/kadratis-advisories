@@ -21,5 +21,11 @@ export function verdict(entry, branch, installed) {
     if (order === 0 && suffix !== '' && !suffix.startsWith('+')) return 'to_confirm';
     return 'fixed';
   }
-  return branchIsNewer(branch, fixed.at(-1)) ? 'not_concerned' : 'to_confirm';
+  if (!branchIsNewer(branch, fixed.at(-1))) return 'to_confirm';
+  return reaches(key, entry.uncertain_from) ? 'to_confirm' : 'not_concerned';
+}
+
+/** Whether the branch is `from`, holds it, or is newer. Without `from`, no branch is uncertain. */
+function reaches(key, from) {
+  return from !== undefined && compareNumbers(key, numbersOf(from).slice(0, key.length)) >= 0;
 }

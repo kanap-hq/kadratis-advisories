@@ -29,6 +29,16 @@ test('every example of FORMAT.md reads as written', () => {
   }
 });
 
+test('from uncertain_from on, a branch without a fixed version is never cleared', () => {
+  const entry = { status: 'confirmed', fixed: ['12.9.3'], uncertain_from: '13.5' };
+  const read = (branch, installed) => verdict(entry, branch, installed);
+  assert.deepEqual([read('12.10', '12.10.0'), read('13.4', '13.4.9'), read('13.5', '13.5.0'), read('13.10', '13.10.0'), read('14', '14.0.0')],
+    ['not_concerned', 'not_concerned', 'to_confirm', 'to_confirm', 'to_confirm']);
+  // A reader that cuts its branches shorter: 13 holds 13.5.
+  assert.equal(read('13', '13.2.0'), 'to_confirm');
+  assert.deepEqual([read('12.9', '12.9.2'), read('12.9', '12.9.3')], ['affected', 'fixed']);
+});
+
 test('two fixed versions in one branch of the reader: the later one counts', () => {
   const entry = { status: 'confirmed', fixed: ['3.9.1', '3.10.1'] };
   assert.equal(verdict(entry, '3', '3.9.5'), 'affected');
