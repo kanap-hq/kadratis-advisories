@@ -1,0 +1,168 @@
+# Feed format
+
+This page describes format 1 of the Kadratis advisories feed: where the files are, how to check the signature, what each field means, and how to read an entry against an installed version. It is written for whoever codes a reader.
+
+## Files
+
+| File | Content |
+|---|---|
+| `feed/feed.json.gz` | The feed: one JSON document in UTF-8, compressed with gzip |
+| `feed/feed.json.gz.sig` | Its detached Ed25519 signature |
+
+Both are served from the `main` branch:
+
+```
+https://raw.githubusercontent.com/kanap-hq/kadratis-advisories/main/feed/feed.json.gz
+https://raw.githubusercontent.com/kanap-hq/kadratis-advisories/main/feed/feed.json.gz.sig
+```
+
+A mirror serves the same two files, byte for byte, under the same names. The signature makes the origin of the copy irrelevant.
+
+The robot writes the pair in one commit, every 6 hours. The host caches each file separately for a few minutes, so a reader can meet a new file with the previous signature. Treat it as any wrong signature (keep the data already held), and try again later.
+
+## Signature
+
+- Ed25519 (RFC 8032, no prehash) over the exact bytes of `feed.json.gz`. Check it before decompressing.
+- `feed.json.gz.sig` holds the 64 bytes of the signature in base64, followed by a newline.
+- Two public keys are accepted: the current one and the backup one. One valid signature is enough. The reader ships with both, so a lost key does not force every installation to update.
+
+In Node:
+
+```js
+crypto.verify(null, feedBytes, publicKey, Buffer.from(signatureText.trim(), 'base64'))
+```
+
+## Document
+
+```json
+{
+  "format": 1,
+  "generated_at": "2026-12-26T10:00:00Z",
+  "fixes": [
+    {
+      "cve": "CVE-2026-142621",
+      "product": "grafana",
+      "fixed": ["12.4.18", "13.0.16", "13.1.13", "13.2.9", "13.3.4", "13.4.1"],
+      "status": "confirmed",
+      "method": "release_notes",
+      "added_at": "2026-12-26T10:00:00Z",
+      "source_url": "https://github.com/grafana/grafana/releases/tag/v13.2.9",
+      "quote": "- Security: Fix CVE-2026-142621"
+    }
+  ],
+  "recognition": []
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `format` | Integer. This page describes `1` |
+| `generated_at` | When the robot wrote the file, UTC, to the second. It moves at every pass, even when no entry changed |
+| `fixes` | One entry per pair of `cve` and `product`, sorted by product, then by CVE |
+| `recognition` | Reserved for the rules that recognise software names. Always `[]` today; ignore its content |
+
+An entry of `fixes`:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `cve` | `CVE-YYYY-NNNN…`, upper case | The vulnerability |
+| `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
+| `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
+| `status` | `confirmed` or `to_confirm` | `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only |
+| `method` | text | How the entry was found. Today: `release_notes` |
+| `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
+| `source_url` | `https://` address | The vendor's page the quote comes from |
+| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line |
+
+A version in `fixed` is made of digits and dots only (`^\d{1,9}(\.\d{1,9}){0,5}$`). Tag prefixes such as `v`, `release-` or `docker-v` are already removed. Pre-releases are never listed.
+
+`quote` comes from outside. It can hold Markdown or HTML markup. Show it as plain text, escaped, and never interpret it.
+
+## What a reader does with the file
+
+1. Refuse a download over 10 MB, or over 100 MB once decompressed.
+2. Verify the signature. Wrong or missing: refuse the file.
+3. Refuse a `format` other than `1`.
+4. Refuse a `generated_at` older than the one of the file already held. A mirror could otherwise bring back an old file, whose signature is still valid.
+5. Refuse a file with an entry that breaks the tables above.
+
+**Refusing means keeping the previous data as it is, and saying so.** A refused file never empties anything.
+
+Three things are not errors:
+
+- a `product` the reader does not know: skip the entry;
+- a field this page does not name: ignore it. Fields can be added without changing `format`;
+- an unknown `method`: keep the entry. An unknown `status` reads as `to_confirm`.
+
+A file whose `generated_at` is over 24 hours old is stale: the robot has stopped, or the mirror has. Its content stays valid. Show its age.
+
+## Reading an entry
+
+The question is always the same: given the `fixed` list of an entry, is this installed version concerned?
+
+### Branches
+
+The reader knows the branch of the installed version: it is the version key of its own catalog (`13.2` for Grafana 13.2.1, `24` for Node.js 24.3.0). The feed does not repeat it.
+
+- A fixed version belongs to the branch whose key is its own beginning, number by number. `13.2.9` belongs to `13.2`, and to neither `13` nor `13.20`.
+- Versions compare number by number, never as text. A missing number is 0: `13.2` equals `13.2.0`, and `13.10.0` is later than `13.9.0`.
+- A branch is newer than a fixed version when its key is greater than the same count of leading numbers of that version. `13.4` is newer than `13.2.9`; `25` is newer than `24.24.0`.
+
+### Verdicts
+
+Apply the first line that matches.
+
+| # | Case | Verdict |
+|---|---|---|
+| 1 | The entry is not `confirmed`, or the branch or the installed version has no readable number | `to_confirm` |
+| 2 | The branch holds a fixed version, and the installed version is lower | `affected` |
+| 3 | The branch holds a fixed version, and the numbers are equal, but the installed version carries a pre-release suffix (`13.2.9-rc.1`) | `to_confirm` |
+| 4 | The branch holds a fixed version, and the installed version is equal or later | `fixed` |
+| 5 | The branch is newer than the last fixed version of the list | `not_concerned`, unless another source keeps the version |
+| 6 | Any other branch: older than the list, or between two listed branches | `to_confirm` |
+
+Notes:
+
+- If two fixed versions fall in one branch of the reader, the later one counts.
+- An installed version known by its branch only (`13.2`) reads as its first release, `13.2.0`. It is then `affected` when the fix came in a later release of that branch.
+- For line 3, any text after the numbers other than build metadata introduced by `+` counts as a pre-release suffix.
+- The feed adds and clarifies. It never removes a vulnerability that another source keeps on a version: when they disagree, the row stays, marked "to confirm".
+
+### Example
+
+The Grafana entry above, read in full. `example/verdicts.json` holds these cases, and others, for the reader's tests.
+
+| Branch | Installed | Verdict |
+|---|---|---|
+| `13.2` | `13.2.1` | `affected` |
+| `13.2` | `13.2.9` | `fixed` |
+| `13.2` | `13.2.10` | `fixed` |
+| `13.2` | `13.2.9-rc.1` | `to_confirm` |
+| `13.2` | `13.2` | `affected` |
+| `13.5` | `13.5.0` | `not_concerned` |
+| `12.3` | `12.3.6` | `to_confirm` |
+
+## What the feed guarantees
+
+- A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own notes for that release name the CVE.
+- The CVE record names the product, and does not contradict the entry.
+- When an entry is written, no branch newer than its last fixed version is left in doubt. This is what makes line 5 safe. If a branch opens too close to the fix to be sure, the entry leaves the feed until the vendor's notes settle it.
+- In doubt, there is no entry. **A missing entry says nothing about a CVE.**
+
+An entry can grow (a branch gets its fix later) or be withdrawn. Every withdrawal has its reason in `feed/withdrawn.json`, which is there for people: it is not signed, and a reader does not need it.
+
+## Stability
+
+The same entry is the same bytes from one pass to the next: one entry per line, fields in the order of the table, no spaces, a newline at the end. Two files can be compared line by line once decompressed.
+
+## Example files
+
+`example/` holds a small signed feed, for tests:
+
+| File | Content |
+|---|---|
+| `example/feed.json.gz`, `example/feed.json.gz.sig` | The feed and its signature |
+| `example/test-key.pub.pem` | The public key that verifies it |
+| `example/verdicts.json` | Installed versions and the verdict each one must get |
+
+The example is signed with a throwaway key whose private half was destroyed. That key signs nothing else, and a reader must never accept it in production.
