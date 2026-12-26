@@ -95,6 +95,17 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
   assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
   assert.equal((await run('verify.mjs')).code, 0);
 
+  // The current key is stolen: the feed just signed by the backup key stays valid once the stolen one is gone.
+  const renewed = newKey();
+  writeFileSync(join(root, 'keys/current.pub.pem'), backup.open);
+  writeFileSync(join(root, 'keys/backup.pub.pem'), renewed.open);
+  assert.equal((await run('verify.mjs')).code, 0);
+  prepare(serialize({ generated_at: minutesAgo(0), fixes: [entry] }));
+  assert.notEqual((await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret })).code, 0);
+  assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
+  writeFileSync(join(root, 'keys/current.pub.pem'), current.open);
+  writeFileSync(join(root, 'keys/backup.pub.pem'), backup.open);
+
   // The feed is lost while its signature or its history is there: this is not a first run, even accepted.
   rmSync(join(root, 'feed/feed.json.gz'));
   const lost = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' });

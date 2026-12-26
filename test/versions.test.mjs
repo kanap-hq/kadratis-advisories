@@ -45,13 +45,16 @@ test('an installed version outside its branch, or unreadable, is never cleared',
     ['1.30.5', '1.30', '2:1.30.0-1'], ['1.30.5', '2', '2:1.30.0-1'], ['13.2.9', '13.2', '2024-05-01'], ['13.2.9', '13.5', '13.2.1'], ['13.2.9', '13.2', '13'],
     ['13.2.9', '13.2', '13.20.1'], ['13.2.9', '13.2', '13.2.9.0.0.0.1'], ['13.2.9', '13.2', '13.2.1234567890'],
   ]) assert.equal(read(fixed, branch, installed), 'to_confirm', installed);
-  assert.deepEqual(['13.2.9', 'v13.2.9', 'V13.2.10-1ubuntu2'].map((installed) => read('13.2.9', '13.2', installed)), ['fixed', 'fixed', 'fixed']);
+  assert.deepEqual([' 13.2.9 ', 'v13.2.9', 'V13.2.10-1ubuntu2'].map((installed) => read('13.2.9', '13.2', installed)), ['fixed', 'fixed', 'fixed']);
 });
 
 test('a newer branch is cleared only when it was out the day before the feed was written', () => {
   const read = (branchReleased, generatedAt = '2026-12-26T10:00:00Z') => verdict({ status: 'confirmed', fixed: ['13.2.9'] }, '13.5', '13.5.0', { branchReleased, generatedAt });
   assert.deepEqual(['2026-12-25', '2026-12-26', '2026-12-27T00:00:00Z', undefined, 'soon'].map((day) => read(day)), ['not_concerned', 'to_confirm', 'to_confirm', 'to_confirm', 'to_confirm']);
   assert.equal(read('2026-01-01', ''), 'to_confirm');
+  // An offset counts, and an incomplete date is an unknown one.
+  assert.deepEqual(['2026-12-26T01:00:00+02:00', '2026-12-25T23:00:00-02:00', '2026-12-25T10:00:00', '2026-12', '2026', '2026-13-01'].map((day) => read(day)),
+    ['not_concerned', 'to_confirm', 'to_confirm', 'to_confirm', 'to_confirm', 'to_confirm']);
 });
 
 test('two fixed versions in one branch of the reader: the later one counts', () => {

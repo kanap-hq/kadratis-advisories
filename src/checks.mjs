@@ -75,6 +75,19 @@ export function checkRecords(previous, records) {
   for (const { cve } of previous?.fixes ?? []) if (records.get(cve) === null) throw new Error(`${cve}: its record was published, and CVE.org no longer finds it`);
 }
 
+/**
+ * A release that gave an entry still has its notes. Empty ones look like an outage; a person can say the
+ * vendor did it (`accept_volume`).
+ */
+export function checkNotes(previous, sources, accepted) {
+  if (accepted) return;
+  for (const { product: key, fixed } of previous?.fixes ?? []) {
+    const { product, releases } = sources.get(key) ?? { releases: [] };
+    const emptied = releases.find(({ tag, notes }) => !notes.trim() && fixed.includes(versionOfTag(product, tag)));
+    if (emptied) throw new Error(`${key}: the notes of ${versionOfTag(product, emptied.tag)} gave an entry, and are now empty`);
+  }
+}
+
 /** What can be checked without the network, right before signing: the entry belongs to a product read here. */
 export function checkProducts(fixes, products) {
   for (const entry of fixes) {

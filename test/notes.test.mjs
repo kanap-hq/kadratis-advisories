@@ -14,6 +14,9 @@ test('passages that announce a fix', () => {
     '## Security\n\nTwo flaws, reported by the community.\n\n- CVE-2026-1000: crash\n- CVE-2026-1001: another',
     'This release contains fixes for security vulnerabilities, see the documentation.\n\n* Check the origin of requests (CVE-2026-1000)',
     '## Known issues\n- Slow start\n\n## Security\n- CVE-2026-1000: crash',
+    '<h3>Security fixes</h3>\n<li>[CVE-2026-133221] Pending required actions bypassed</li>',
+    '## Security\n\n| CVE | Component |\n|---|---|\n| CVE-2026-1000 | parser |',
+    '## Security\n\n| Affected | Since |\n|---|---|\n| parser | 1.0 |\n\n- CVE-2026-1000: crash',
     '**CVE fixed:**\n- [CVE-2026-54763](https://nvd.nist.gov/vuln/detail/CVE-2026-54763)',
   ]) assert.deepEqual(readMentions(notes, '1.2.3').map(({ doubt }) => doubt).filter(Boolean), [], notes);
 });
@@ -58,6 +61,19 @@ test('passages that name a CVE without a sure fix', () => {
     ['## Security\n- Fix for CVE-2026-1000 was removed', 'undone'],
     ['CVE-2026-2000 fix: opt-in from now on.\n\nSecurity fixes:\n- CVE-2026-1000', 'earlier_fix'],
     ['<details><summary>Not fixed yet</summary>\n\n## Security\n- CVE-2026-1000\n</details>', 'not_fixed'],
+    ['## Security\n- The fix for CVE-2026-1000 is not included in this release', 'not_fixed'],
+    ['## Security\n- This build is missing the fix for CVE-2026-1000', 'not_fixed'],
+    ['## Security\n- CVE-2026-1000 did not make it into this release', 'not_fixed'],
+    ["## Security\n- CVE-2026-1000: won't fix", 'not_fixed'],
+    ['## Security\n- CVE-2026-1000: we won’t fix it', 'not_fixed'],
+    ['## Security\n- CVE-2026-1000: will not fix', 'not_fixed'],
+    ['## Security\n- CVE-2026-1000: waiting for upstream', 'not_fixed'],
+    ['## Security\n- CVE-2026-1000: pending a fix', 'not_fixed'],
+    ['## Security\n- CVE-2026-1000: closed only when strict mode is enabled', 'conditional'],
+    ['## Security\n- Fix CVE-2026-1000 on Windows only', 'conditional'],
+    ['## Security\n- Ignore CVE-2026-1000', 'not_code'],
+    ['## Security\n\n| CVE | Affected |\n|---|---|\n| CVE-2026-1001 | no |\n| CVE-2026-1000 | yes |', 'affected'],
+    ['## Security\n\nCVE | Affected versions\n--- | ---\nCVE-2026-1000 | all', 'affected'],
     ['This is not a security release.\n\n- CVE-2026-1000: crash', 'no_fix_wording'],
   ]) assert.ok(readMentions(notes, '1.2.3').every((mention) => mention.doubt === doubt) && readMentions(notes, '1.2.3').length > 0, `${notes} → ${JSON.stringify(doubtOf(notes))}`);
 });
@@ -84,6 +100,7 @@ test('a hostile note is read in a moment', () => {
   const started = Date.now();
   readMentions('fix CVE-2026-1000\n'.repeat(8000), '1.2.3');
   readMentions(`${'[CVE-2026-1000 '.repeat(8000)}\n${'without a '.repeat(12000)} CVE-2026-1001\n${'**'.repeat(60000)}`, '1.2.3');
+  readMentions(`a|b\n${' '.repeat(20000)}- x CVE-2026-1000`, '1.2.3');
   readMentions(`${'<!--'.repeat(20000)}`, '1.2.3');
   readMentions(`fix CVE-2026-1000 ${'1.2.3.4.5.6.'.repeat(10000)}\n${'- a\n'.repeat(20000)}`, '1.2.3');
   assert.ok(Date.now() - started < 3000, `${Date.now() - started} ms`);

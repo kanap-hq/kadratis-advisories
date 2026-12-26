@@ -4,7 +4,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { checkAgainstReleases, checkContinuity, checkLinks, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
 import { readRecord } from './src/cve.mjs';
 import { doubtInNotes, entryFor, historyOf, mentionsOf, namesVersion, whyLifted } from './src/entries.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
@@ -28,6 +28,8 @@ async function each(items, size, task) {
   }));
 }
 
+// Taken before anything is read: a branch that opens during the pass is later than the feed.
+const now = instant(new Date());
 const products = readProducts();
 const previous = readPrevious();
 const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
@@ -69,7 +71,6 @@ for (const candidate of candidates) {
   }
 }
 
-const now = instant(new Date());
 const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });
 const text = serialize({ generated_at: now, fixes });
 const next = parse(text);
@@ -84,6 +85,7 @@ console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason
 
 checkAgainstReleases(next.fixes, sources);
 checkContinuity(previous, next, withdrawn);
+checkNotes(previous, sources, process.env.ACCEPT_VOLUME === 'true');
 checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
 await checkLinks(previous, next, (url) => withRetries(async () => {
   const { status } = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(30_000) });

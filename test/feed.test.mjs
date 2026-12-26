@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkAgainstReleases, checkContinuity, checkLinks, checkProducts, checkRecords, checkVolume } from '../src/checks.mjs';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkProducts, checkRecords, checkVolume } from '../src/checks.mjs';
 import { compress, decompress, parse, serialize } from '../src/feed.mjs';
 import { merge } from '../src/merge.mjs';
 import { verdict } from '../src/verdict.mjs';
@@ -102,6 +102,11 @@ test('a product that loses most of its entries, or a record that vanishes, stops
   assert.throws(() => checkRecords(feed([entry(1000)]), new Map([['CVE-2026-1000', null]])), /no longer finds it/);
   checkRecords(feed([entry(1000)]), new Map([['CVE-2026-1000', {}], ['CVE-2026-1001', null]]));
   checkRecords(null, new Map([['CVE-2026-1000', null]]));
+  const product = { stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$' };
+  const sources = (tag, notes) => new Map([['server', { product, releases: [{ tag, notes }] }]]);
+  assert.throws(() => checkNotes(feed([entry(1000)]), sources('v2.1.4', ' \n'), false), /notes of 2\.1\.4 gave an entry, and are now empty/);
+  checkNotes(feed([entry(1000)]), sources('v2.1.4', ''), true);
+  checkNotes(feed([entry(1000)]), sources('v2.1.5', ''), false);
 });
 
 test('an entry is signed only for a product read here, from its own repository, at a fixed version', () => {

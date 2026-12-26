@@ -52,7 +52,7 @@ A CVE enters the feed when all of this is true:
 
 1. The notes of a stable release name it, in full, and say close by that it is fixed: a word of repair, a "Security" list, or the announcement of a security release. The words "security" or "vulnerability" in a sentence are not enough.
 2. Nothing leaves a doubt, in the passage or in what leads to it (every title above, the introducing sentence, the items it sits under): a CVE not fixed yet, a known issue, a call to upgrade to another version, a partial fix, a fix undone or completed later, a workaround, a test, a line of documentation, a link to another CVE, two releases of one branch that announce the same fix.
-3. No higher version of the same branch was cut before the fix.
+3. No higher version of the same branch was cut before the fix, and no higher release line of that branch opened in the 30 days that followed, unless the CVE record settles it: 2.19.0, ten days after a fix in 2.18.3, may lack it.
 4. CVE.org publishes the record, and the record names the product. The CVE of a library that the product ships belongs to that library.
 5. The record does not contradict the notes. Where both give versions and they differ, the entry stays out.
 
@@ -62,7 +62,7 @@ Then, before publication: every version exists at the vendor, the quote is in th
 
 ### Newer branches
 
-A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. When a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, the entry carries `uncertain_from`: from that branch on, a reader answers "to confirm". The dates are those of the tags: a pre-release, or a version without a release page, counts. The field goes away when the vendor's notes settle the branch, or when the CVE record does: it bounds the versions, leaves none open, and was updated after the first stable release of the branch.
+A reader takes a branch newer than the last fixed version as not concerned. That holds when the branch was cut after the fix. When a newer branch, silent about the CVE, was already open at the time of the fix, or opened in the 30 days that followed, the entry carries `uncertain_from`: from that branch on, a reader answers "to confirm". However late the branch opened, a CVE record that holds it affected, with no fix known, keeps the doubt. The dates are those of the tags: a pre-release, or a version without a release page, counts. The field goes away when the vendor's notes settle the branch, or when the CVE record does: it bounds the versions, leaves none open, and was updated after the first stable release of the branch.
 
 Both limits come from the full release history of the products read, compared with the versions given by the NVD and CVE.org. Of the newer branches already open at the time of a fix, 42 out of 94 were affected. Of those opened within 90 days after it, 1 out of 276 was.
 
@@ -87,9 +87,10 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 ## When a pass fails
 
 - **Unusual volume, or most entries of a product left.** Read the counts in the log, printed before the failure. If the change is real, run the *Feed* workflow by hand with *accept_volume*.
+- **Notes that gave an entry are now empty.** Look at the page. If the vendor emptied it, run the workflow by hand with *accept_volume*.
 - **A repository changed its name.** Check that it is the same project, then update `products.json`.
 - **A wrong signature on the feed in place, or a missing feed.** Someone changed the files outside the workflow. Restore the last commit of the robot.
-- **Fewer releases than GitHub counts, or a record CVE.org no longer finds.** A source is failing. The next pass tries again; look into it when it lasts more than a day.
+- **Fewer releases than GitHub counts, a tag without a date, a record CVE.org no longer finds.** A source is failing. The next pass tries again; look into it when it lasts more than a day.
 
 ## The signing key
 
@@ -99,8 +100,9 @@ It lives in the `publish` environment, and one step of one job reads it.
 
 **It is stolen.** Whoever holds it can sign a false feed, and readers accept both keys until they are updated. The signature then protects nobody by itself: a false feed still has to reach a reader, through this repository or a mirror.
 
-1. Disable the *Feed* workflow, and check that the last commits of `feed/` come from it. Restore the last good one.
-2. Replace the secret with the backup key, remove the stolen public key from `keys/`, and enable the workflow again.
-3. Release a version of each reader without the stolen key, with a new backup key. Until an installation updates, it still accepts what the stolen key signs.
-4. Say so publicly: a security advisory on this repository, with the date from which the key was exposed, and the version of the readers that no longer accepts it.
-5. Find how it left, and renew every other secret kept in the same place.
+1. Check that the last commits of `feed/` come from the workflow. Restore the last good one.
+2. Replace the secret with the backup key, run the *Feed* workflow once by hand, and check that it succeeds. The feed in place is now signed by the backup key. The order matters: the robot verifies the feed in place before it writes a new one, and stops if the key that signed it is gone from `keys/`.
+3. Only then, remove the stolen public key: in `keys/`, the backup public key becomes `current.pub.pem`, and the public half of a new key becomes `backup.pub.pem`. Both files must be there.
+4. Release a version of each reader without the stolen key, with a new backup key. Until an installation updates, it still accepts what the stolen key signs.
+5. Say so publicly: a security advisory on this repository, with the date from which the key was exposed, and the version of the readers that no longer accepts it.
+6. Find how it left, and renew every other secret kept in the same place.

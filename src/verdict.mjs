@@ -5,7 +5,8 @@ import { branchIsNewer, compareNumbers, compareVersions, inBranch, numbersOf } f
 
 /** An optional `v`, one to six numbers, then a suffix. An epoch (`2:1.30.0`) or a seventh number is not readable. */
 const INSTALLED = /^v?(\d{1,9}(?:\.\d{1,9}){0,5})(?![\d:]|\.\d)(.*)$/i;
-const DAY = /^\d{4}-\d{2}-\d{2}/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * `affected`, `fixed`, `not_concerned` or `to_confirm`. `branchReleased`: when the branch first came out,
@@ -29,8 +30,15 @@ export function verdict(entry, branch, installed, { branchReleased, generatedAt 
   if (!branchIsNewer(branch, fixed.at(-1))) return 'to_confirm';
   if (reaches(key, entry.uncertain_from)) return 'to_confirm';
   // A branch the robot had not seen when it wrote the feed: it can have been cut before the fix.
-  const [released, written] = [branchReleased, generatedAt].map((date) => DAY.exec(String(date ?? ''))?.[0]);
+  const [released, written] = [branchReleased, generatedAt].map(dayOf);
   return released && written && released < written ? 'not_concerned' : 'to_confirm';
+}
+
+/** The UTC day of a day or of an instant. Null for anything else: an incomplete date is an unknown one. */
+function dayOf(date) {
+  const text = String(date ?? '').trim();
+  if ((!DAY.test(text) && !INSTANT.test(text)) || Number.isNaN(Date.parse(text))) return null;
+  return new Date(text).toISOString().slice(0, 10);
 }
 
 /** Whether the branch is `from`, holds it, or is newer. Without `from`, no branch is uncertain. */

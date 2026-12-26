@@ -33,5 +33,9 @@
   { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "verdict": "to_confirm" },
   { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "branch_released": "2026-12-25", "verdict": "not_concerned" },
   { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "branch_released": "2026-12-26", "verdict": "to_confirm" },
-  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.6", "installed": "13.6.0", "branch_released": "2027-01-15", "verdict": "to_confirm" }
+  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.6", "installed": "13.6.0", "branch_released": "2027-01-15", "verdict": "to_confirm" },
+  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.2", "installed": " 13.2.9 ", "verdict": "fixed" },
+  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "branch_released": "2026-12", "verdict": "to_confirm" },
+  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "branch_released": "2026-12-26T01:00:00+02:00", "verdict": "not_concerned" },
+  { "cve": "CVE-2026-142621", "product": "grafana", "branch": "13.5", "installed": "13.5.0", "branch_released": "2026-12-25T23:00:00-02:00", "verdict": "to_confirm" }
 ]

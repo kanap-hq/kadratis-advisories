@@ -19,9 +19,9 @@ const SECURITY_RELEASE = /(?<!\b(?:not an?|next|upcoming|future|last|previous|ea
 
 /** Wording that leaves a doubt on whether this very release fixes the CVE. */
 const DOUBTS = [
-  ['not_affected', /\b(?:not|never|n't|isn't|aren't) (?:\w+ ){0,2}(?:affected|vulnerable|impacted|exploitable|applicable|concerned)\b|\bunaffected\b|\bfalse[- ]positive/i],
+  ['not_affected', /(?:\b(?:not|never)|n['’]t) (?:\w+ ){0,2}(?:affected|vulnerable|impacted|exploitable|applicable|concerned)\b|\bunaffected\b|\bfalse[- ]positive/i],
   ['affected', /\b(?:affected|impacted) by\b|\b(?:contains?|has|have|introduces?) (?:(?!fix|patch|resol|correct)\w+ ){0,3}(?:vulnerabilit(?!(?:y|ies) (?:fix|patch|correct))|security (?:issue|flaw|bug|hole)s?(?! (?:fix|patch|correct)))|\bplease (?:upgrade|update)\b(?! to v?\d)|\baffects? (?:this|the current|all|every)\b|\b(?:vulnerable|exposed) to \W{0,3}CVE-|\bpresent in (?:this|the)\b/i],
-  ['not_fixed', /\b(?:not|never|n't|cannot|without) (?:\w+ ){0,3}(?:fix|address|resolve|patch|remediate)(?:e?[sd])?\b|\bunfixed\b|\bunpatched\b|\bno (?:fix|patch)\b|\bfix(?:es)? (?:is|are) available from\b|\bstill (?:affected|vulnerable|present)\b|\bremains?\b|\bnot yet\b|\byet to be\b|\bunresolved\b|\boutstanding\b|\bpending\b|\bawait|\binvestigat|\b(?:open|unfixed) (?:issue|vulnerabilit)/i],
+  ['not_fixed', /(?:\b(?:not|never|cannot|without|missing|lacks?)|n['’]t) (?:\w+ ){0,3}(?:fix|address|resolve|patch|remediate|included?|ship|make it)(?:e?[sd])?\b|\bunfixed\b|\bunpatched\b|\bno (?:fix|patch)\b|\bfix(?:es)? (?:is|are) available from\b|\bstill (?:affected|vulnerable|present)\b|\bremains?\b|\bnot yet\b|\byet to be\b|\bunresolved\b|\boutstanding\b|\b(?:fix|patch)(?:es)? (?:(?:is|are|still) )*pending\b|\bpending (?:an? |the )?(?:\w+ )?(?:fix|patch)|\bawait|\bwaiting (?:for|on)\b|\binvestigat|\b(?:open|unfixed) (?:issue|vulnerabilit)/i],
   ['later', /\b(?:will|to) be (?:\w+ )?(?:fixed|addressed|resolved|patched)\b|\bupcoming\b|\b(?:future|next) (?:release|version)\b|\bplanned\b|\bpostponed?\b|\bdeferred\b|(?<!\bas )\bsoon\b|\bworking on\b|\bin progress\b|\bto-?do\b/i],
   ['partial', /\bpartial(?:ly)?\b|\bincomplete\b|\bcomplet(?:e|es|ed|ing) (?:the |a |an )?(?:\w+ )?(?:fix|patch|mitigation)|\bfollow[- ]?up\b|\b(?:further|additional|extra|more) (?:\w+ )?(?:fix|patch|hardening|protection)|\bbypass(?:es)? (?:of|for|to|in) (?:the )?(?:\w+ )?(?:fix|patch|CVE)/i],
   ['undone', /\brevert(?:s|ed|ing)?\b|\bback(?:s|ed|ing)?(?: \w+){0,3} out\b|\bbackout\b|\bundo(?:es|ne|ing)?\b|~~|\b(?:remove|drop|disable)[sd]? the (?:\w+ )?(?:fix|patch)|\b(?:fix|patch)[^.\n]{0,60} (?:is|was|has been|were) (?:\w+ )?(?:removed|dropped|disabled)|\brol(?:l|ls|led|ling)[- ]?back\b|\bregress(?:ion|ions|ed)?\b|\b(?:introduced|caused|broken) (?:by|in|with|since)\b/i],
@@ -31,8 +31,8 @@ const DOUBTS = [
 ];
 /** The same, for the passage that says it. In a paragraph, they leave the list below alone, unless it introduces that list. */
 const LOCAL_DOUBTS = [
-  ['conditional', /\b(?:disabled|off) by default\b|\bopt[- ]in\b|\bonly (?:fixed|patched|available)\b|\bfixed (?:when|if|once|for)\b|\b(?:requires?|needs?) (?:an? |the |additional |manual )*(?:configuration|manual|setting|action)/i],
-  ['not_code', /\btests? (?:for|that|case|cover)|\badd(?:s|ed)? (?:a |an |new )?(?:\w+ )?tests?\b|\btest coverage\b|\bdocs?\b|\bdocument(?:s|ed|ation)?\b|\bchangelog\b|\btypo\b|\bVEX\b|\btrivy|\bscanner|\bsuppress/i],
+  ['conditional', /\b(?:disabled|off) by default\b|\bopt[- ]in\b|\bonly (?:fixed|patched|available)\b|\bfixed (?:when|if|once|for)\b|\bonly (?:when|if|on|for|in)\b|\b(?:on|for|in) (?:\w+ ){1,2}only\b|\b(?:requires?|needs?) (?:an? |the |additional |manual )*(?:configuration|manual|setting|action)/i],
+  ['not_code', /\btests? (?:for|that|case|cover)|\badd(?:s|ed)? (?:a |an |new )?(?:\w+ )?tests?\b|\btest coverage\b|\bdocs?\b|\bdocument(?:s|ed|ation)?\b|\bchangelog\b|\btypo\b|\bVEX\b|\btrivy|\bscanner|\bignor(?:e|es|ed|ing) (?:\w+ ){0,2}\W{0,3}CVE-|\bsuppress/i],
 ];
 const VERSIONS = /(?<![\w.])v?(\d{1,9}(?:\.\d{1,9}){1,5})(?![\w.]*\d)/gi;
 const TITLE_VERSION = /^\W*(?:version |release |v)?(\d{1,9}(?:\.\d{1,9}){1,5})/i;
@@ -42,7 +42,10 @@ const FIXED_ELSEWHERE = /\b(?:(?:fixed|patched|resolved|addressed) (?:in|since|w
 const LINKED_CVE = /\[[^\]]{0,20}(CVE-\d{4}-\d{4,19})[^\]]{0,20}\]\([^)\s]{0,300}(CVE-\d{4}-\d{4,19})/gi;
 
 const ITEM = /^\s*(?:[-+]|\*(?!\*)|\d+[.)]\s|\||<li>)\s*(?=\S)/i;
-const BLANK = /^\s*(?:<\/?(?:ul|ol|div|p|table|tbody)>|[-=|:\s]*)\s*$/i;
+/** The line of dashes under the header of a table, and a header that lists what is affected, or may be. */
+const isTableRule = (line = '') => /^[|:\s-]+$/.test(line) && line.includes('-') && line.includes('|');
+const AFFECTED_COLUMN = /(?:^|\|)[^|]*\b(?:affected|vulnerable|impacted)\b/i;
+const BLANK = /^[-=|:\s]*$|^\s*<\/?(?:ul|ol|div|p|table|tbody)>\s*$/i;
 /** Control characters, and the marks that reorder or hide text on screen. */
 const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
 
@@ -84,7 +87,9 @@ function passagesOf(lines, version) {
   let paragraphs = [];
   let items = [];
   let folds = [];
+  let table = null;
   for (let index = 0; index < lines.length; index += 1) {
+    if (!lines[index].trim()) table = null;
     if (BLANK.test(lines[index])) continue;
     const title = titleAt(lines, index);
     const first = index;
@@ -100,7 +105,8 @@ function passagesOf(lines, version) {
 
     const text = title?.text ?? own.join('\n');
     const passage = { lines: own, depth, level: title?.level, ...sayingOf(text, version, Boolean(title)) };
-    const above = [...folds, ...titles, ...paragraphs, ...items];
+    if (isTableRule(lines[index + 1]) && text.includes('|')) table = { doubt: AFFECTED_COLUMN.test(text) ? 'affected' : passage.doubt };
+    const above = [...folds, ...titles, ...paragraphs, ...items, ...(table ? [table] : [])];
     const near = [titles.at(-1), paragraphs.at(-1), ...items].filter(Boolean);
     passages.push({
       lines: own,

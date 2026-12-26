@@ -85,7 +85,7 @@ export async function readTags(repository) {
   return stdout.split('\n').filter(Boolean).map((line) => line.slice(line.indexOf('\t') + 1).replace(/^refs\/tags\//, ''));
 }
 
-/** tag → the date of its commit, for `tags`. A tag GitHub does not date is left out: its age is then unknown. */
+/** tag → the date of its commit, for `tags`. Throws when GitHub leaves one without a date. */
 export async function readTagDates(repository, tags, token) {
   const [owner, name] = splitRepository(repository);
   const dates = new Map();
@@ -99,7 +99,8 @@ export async function readTagDates(repository, tags, token) {
     const { repository: found } = await withRetries(() => graphql(query, variables, token));
     batch.forEach((tag, i) => {
       const at = found[`t${i}`]?.target?.committedDate ?? found[`t${i}`]?.target?.target?.committedDate;
-      if (at) dates.set(tag, at);
+      if (!at) throw new Error(`${repository}: GitHub gave no date for a tag`);
+      dates.set(tag, at);
     });
   }
   return dates;

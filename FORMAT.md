@@ -57,7 +57,7 @@ crypto.verify(null, feedBytes, publicKey, Buffer.from(signatureText.trim(), 'bas
 | Field | Meaning |
 |---|---|
 | `format` | Integer. This page describes `1` |
-| `generated_at` | When the robot wrote the file, UTC, to the second. It moves at every pass, even when no entry changed |
+| `generated_at` | When the robot started the pass that wrote the file, UTC, to the second. It moves at every pass, even when no entry changed |
 | `fixes` | One entry per pair of `cve` and `product`, sorted by product, then by CVE |
 | `recognition` | Reserved for the rules that recognise software names. Always `[]` today; ignore its content |
 
@@ -105,7 +105,7 @@ The question is always the same: given the `fixed` list of an entry, is this ins
 
 ### Installed version
 
-- An optional `v` or `V` in front is removed: `v13.2.9` is `13.2.9`.
+- Spaces around the version are removed, then an optional `v` or `V` in front: `v13.2.9` is `13.2.9`.
 - Then come one to six numbers, separated by dots, of nine digits at most. The rest is the suffix: `-rc.1`, `+security-01`, `-1ubuntu2`.
 - Anything else is unreadable, and gives `to_confirm`: no number at the start (`latest`), more than six numbers, a longer number, an epoch (`2:1.30.0-1`). Never keep the first six numbers of a longer list.
 
@@ -136,6 +136,7 @@ Notes:
 
 - For line 5, compare the branch with as many leading numbers of `uncertain_from` as its key has. `13.5`, `13.10` and `14` are all reached by `13.5`, and so is `13` for a reader whose branches are shorter.
 - For line 6, compare days in UTC: a branch first released on 25 December is covered by a feed written on 26 December at any hour, and one released on the 26th is not yet. The robot had not seen a branch that came out later, so it could not say `uncertain_from`. The next feed settles it.
+- The release date of a branch is a day (`2026-12-25`), or an instant with `Z` or an offset, converted to UTC first: `2026-12-26T01:00:00+02:00` is 25 December. Anything else, an incomplete date (`2026-12`) or an instant without an offset included, is an unknown date.
 - **A reader that does not know when the branch was first released never answers `not_concerned`**: line 7 applies. Lines 1 to 5 need no date.
 - If two fixed versions fall in one branch of the reader, the later one counts.
 - An installed version known by its branch only (`13.2`) reads as its first release, `13.2.0`. It is then `affected` when the fix came in a later release of that branch.
@@ -164,7 +165,7 @@ The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as 
 
 - A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own notes for that release name the CVE.
 - The CVE record names the product, and does not contradict the entry.
-- No higher version of the same branch came out before a version listed in `fixed`. This is what makes line 4 safe.
+- No higher version of the same branch came out before a version listed in `fixed`, nor in a higher release line opened in the 30 days that followed, unless the CVE record settles it. This is what makes line 4 safe.
 - At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
 - In doubt, there is no entry. **A missing entry says nothing about a CVE.**
 

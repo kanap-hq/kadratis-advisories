@@ -24,6 +24,7 @@ export const REASONS = {
   no_fix_wording: 'The notes name the CVE without speaking of a fix.',
   named_twice_in_a_branch: 'Two releases of one branch announce the same fix.',
   higher_version_before_fix: 'A higher version of the same branch came out before the fix.',
+  higher_line_after_fix: 'A higher release line of the same branch opened too soon after the fix to be sure it has it.',
   record_not_published: 'CVE.org does not publish the record any more.',
   record_rejected: 'CVE.org rejected the CVE.',
   record_names_another_product: 'The CVE record does not name the product.',

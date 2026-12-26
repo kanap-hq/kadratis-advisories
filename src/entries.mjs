@@ -1,10 +1,10 @@
 // Turns the release notes of one product into entries. No network, no clock: the tests drive it whole.
 // Whatever leaves a doubt is set aside with its reason. A missing entry misleads nobody; a wrong one does.
 
-import { blocksOf, isBounded, leavesOpen, statusInBlock } from './cve.mjs';
+import { blocksOf, isBounded, keepsOpen, leavesOpen, statusInBlock } from './cve.mjs';
 import { readMentions } from './notes.mjs';
 import { verdict } from './verdict.mjs';
-import { branchIsNewer, branchOf, compareVersions } from './versions.mjs';
+import { branchIsNewer, branchOf, compareVersions, numbersOf } from './versions.mjs';
 
 /**
  * A branch that opens this soon after a fix may have been cut before it, without its notes saying so.
@@ -31,13 +31,13 @@ export const namesVersion = (product, tag) => (versionOfTag(product, tag) ?? ver
  * - `stable`: the stable releases, with their notes; `versions`: every stable version, in order;
  * - `dates`: version → when it was cut, its first pre-release included; null when a tag is undated;
  * - `opened`: branch → the earliest of those dates, or null when one is missing;
- * - `released`: branch → when its first stable version came out.
+ * - `published`: stable version → when it came out.
  */
 export function historyOf(product, releases, tags, tagDates = new Map()) {
   const known = new Set(tags);
   const branch = (version) => branchOf(version, product.branches);
   const stable = [];
-  const [dates, opened, released] = [new Map(), new Map(), new Map()];
+  const [dates, opened, published] = [new Map(), new Map(), new Map()];
   const earliest = (map, key, at) => {
     const held = map.get(key);
     if (held === undefined || (held !== null && (at === null || at < held))) map.set(key, at);
@@ -46,7 +46,7 @@ export function historyOf(product, releases, tags, tagDates = new Map()) {
     const version = versionOfTag(product, tag);
     const coming = version ?? versionOfTag(product, tag.replace(PRE_RELEASE, ''));
     if (coming) earliest(dates, coming, at);
-    if (version && known.has(tag) && releasedAt !== undefined) earliest(released, branch(version), releasedAt);
+    if (version && known.has(tag) && releasedAt !== undefined) earliest(published, version, releasedAt);
     return version;
   };
   for (const release of releases) {
@@ -63,7 +63,7 @@ export function historyOf(product, releases, tags, tagDates = new Map()) {
   }
   for (const [version, at] of dates) earliest(opened, branch(version), at);
   const versions = [...new Set(tags.map((tag) => versionOfTag(product, tag)).filter(Boolean))].sort(compareVersions);
-  return { stable, dates, opened, released, versions, branch };
+  return { stable, dates, opened, published, versions, branch };
 }
 
 /** CVE → the stable releases that name it: `[{ version, publishedAt, url, quote, doubt }]`. */
@@ -114,6 +114,7 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
   // Judged without `uncertain_from`: a branch in doubt never excuses a record that contradicts the notes.
   const reason = contradiction(entry, blocks, history);
   if (reason) return { reason };
+  if (ordered.some((mention) => outrun(mention, blocks, history))) return { reason: 'higher_line_after_fix' };
   const { from, cleared } = uncertainFrom(ordered.at(-1), blocks, history);
   return { entry: from ? { ...entry, uncertain_from: from } : entry, cleared };
 }
@@ -125,6 +126,23 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
 function overtaken({ version, publishedAt }, { dates, branch }) {
   return [...dates].some(([other, at]) => branch(other) === branch(version) && compareVersions(other, version) > 0
     && (at === null || at <= Date.parse(publishedAt)));
+}
+
+/**
+ * Whether a higher line of the same branch opened so soon after this fix that it may lack it: the fix in
+ * 2.18.3 on 1 June, a silent 2.19.0 on 11 June. A fix that opens its own line (24.24.0) has nothing beside it.
+ */
+function outrun({ version, publishedAt }, blocks, { dates, published, branch }) {
+  const line = (other) => other.split('.').slice(0, -1).join('.');
+  if (numbersOf(version).at(-1) === 0) return false;
+  const opened = new Map();
+  for (const [other, at] of dates) {
+    if (branch(other) !== branch(version) || line(other) === line(version) || compareVersions(other, version) < 0) continue;
+    const held = opened.get(line(other)) ?? { at: Infinity, versions: [] };
+    opened.set(line(other), { at: Math.min(held.at, at), versions: [...held.versions, other] });
+  }
+  return [...opened.values()].some(({ at, versions }) => at <= Date.parse(publishedAt) + CUT_MARGIN_DAYS * DAY
+    && !settledByRecord(versions.filter((other) => published.has(other)), blocks, published));
 }
 
 /** What the record says of `version`: any block that says `affected` wins, then `unreadable`. */
@@ -154,25 +172,27 @@ function contradiction(entry, blocks, history) {
 
 /**
  * A reader takes a branch newer than the list as not concerned. This holds only when it was cut after
- * the fix. `from`: the oldest newer branch that leaves a doubt, or null. `cleared`: those the record settles.
+ * the fix, and when the record does not say otherwise. `from`: the oldest newer branch that leaves a doubt, or null. `cleared`: those the record settles.
  */
 function uncertainFrom(last, blocks, history) {
   const fixedAt = Date.parse(last.publishedAt);
   const [doubtful, cleared] = [[], []];
   for (const [branch, openedAt] of history.opened) {
     if (!branchIsNewer(branch, last.version)) continue;
-    if (openedAt !== null && openedAt > fixedAt + CUT_MARGIN_DAYS * DAY) continue;
-    (settledByRecord(branch, blocks, history) ? cleared : doubtful).push(branch);
+    const inBranch = (version) => history.branch(version) === branch;
+    const late = openedAt !== null && openedAt > fixedAt + CUT_MARGIN_DAYS * DAY;
+    if (settledByRecord(history.versions.filter(inBranch), blocks, history.published)) cleared.push(branch);
+    // However late it opened: a record that holds it affected from here on, with no fix known, is a doubt.
+    else if (!late || [...history.dates.keys()].filter(inBranch).some((version) => blocks.some((block) => keepsOpen(block, version)))) doubtful.push(branch);
   }
   return { from: doubtful.sort(compareVersions)[0] ?? null, cleared };
 }
 
-/** Whether a record that bounds the versions, written after the branch came out, leaves all of it unaffected. */
-function settledByRecord(branch, blocks, history) {
-  const releasedAt = history.released.get(branch);
-  if (!releasedAt || !blocks.some((block) => isBounded(block) && Date.parse(block.updatedAt) > releasedAt)) return false;
-  const versions = history.versions.filter((version) => history.branch(version) === branch);
-  return versions.every((version) => recordStatus(blocks, version) === null && !blocks.some((block) => leavesOpen(block, version)));
+/** Whether a record that bounds the versions, written after the first of `versions` came out, leaves them all unaffected. */
+function settledByRecord(versions, blocks, published) {
+  const releasedAt = Math.min(...versions.map((version) => published.get(version) ?? Infinity));
+  return blocks.some((block) => isBounded(block) && Date.parse(block.updatedAt) > releasedAt)
+    && versions.every((version) => recordStatus(blocks, version) === null && !blocks.some((block) => leavesOpen(block, version)));
 }
 
 /**

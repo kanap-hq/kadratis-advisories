@@ -104,13 +104,18 @@ export function isBounded(block) {
     || (item.changes ?? []).length > 0 || /<|\d\s*(?:-|–|to|through)\s*v?\d+\./i.test(String(item.version ?? '')));
 }
 
+/** Whether the block fails to clear `version`: `keepsOpen`, or a default status that says it does not know. */
+export function leavesOpen(block, version) {
+  return keepsOpen(block, version) || (block.defaultStatus === 'unknown' && statusInBlock(block, version) !== 'unaffected');
+}
+
 /**
  * Whether the block may still mean that `version` is affected, though no bounded range holds it: an open
- * range that starts below, a whole branch named alone (`2.1`), or a default status that is not `unaffected`.
+ * range that starts below, a whole branch named alone (`2.1`), or `affected` as its default status.
  */
-export function leavesOpen(block, version) {
+export function keepsOpen(block, version) {
   if (statusInBlock(block, version) === 'unaffected') return false;
-  if (block.defaultStatus === 'affected' || block.defaultStatus === 'unknown') return true;
+  if (block.defaultStatus === 'affected') return true;
   const numbers = numbersOf(version);
   return (block.versions ?? []).some((item) => {
     if (item.status === 'unaffected') return false;

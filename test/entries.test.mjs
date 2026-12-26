@@ -103,6 +103,14 @@ test('a record lifts the doubt only when it leaves nothing open', () => {
   assert.equal(leavesOpen({ versions: [upTo209, { version: '3.0.0', lessThan: '*', status: 'affected' }] }, '2.1.0'), false);
 });
 
+test('a record that holds a branch affected from here on keeps the doubt, however late the branch', () => {
+  const from = (...args) => run([...open21, release('v2.1.4', '06-01', fix), release('v2.2.0', '09-01')], { cveRecord: record(...args) }).entry.uncertain_from;
+  assert.equal(from([{ version: '2.2.0', lessThan: '*', status: 'affected' }]), '2.2');
+  assert.equal(from([], { defaultStatus: 'affected' }), '2.2');
+  assert.equal(from([{ version: '2.3.0', lessThan: '*', status: 'affected' }]), undefined);
+  assert.equal(from([], { defaultStatus: 'unknown' }), undefined);
+});
+
 test('a record says nothing of a branch it is older than, or that has no stable release', () => {
   const from = (releases, at) => run([...base, release('v2.0.9', '06-01', fix), release('v2.1.4', '06-01', fix), ...releases], { cveRecord: record([upTo209, { version: '2.1.0', lessThan: '2.1.4', status: 'affected' }], {}, at) }).entry.uncertain_from;
   assert.equal(from([release('v2.2.0', '06-20')], '2026-06-05'), '2.2');
@@ -122,6 +130,18 @@ test('a higher version of the same branch, out before the fix, holds the entry b
   // The page came out in September; the version was cut in May.
   assert.equal(reason([{ ...release('v2.19.0', '09-01'), taggedAt: '2026-05-01T00:00:00Z' }]), 'higher_version_before_fix');
   assert.equal(reason([release('v2.19.0', '09-01')]), undefined);
+});
+
+test('a higher line of the same branch, opened just after the fix, holds the entry back unless the record settles it', () => {
+  const wide = { ...product, branches: ['2'] };
+  const read = (day, cveRecord, version = 'v2.18.3') => run([release('v2.17.0', '01-01'), release(version, '06-01', fix), release('v2.19.0', day)], { product: wide, cveRecord }).reason;
+  const settled = (at) => record([{ version: '2.0.0', lessThan: '2.18.3', status: 'affected' }], {}, at);
+  assert.equal(read('06-11'), 'higher_line_after_fix');
+  assert.equal(read('07-15'), undefined);
+  assert.equal(read('06-11', settled('2026-06-20')), undefined);
+  assert.equal(read('06-11', settled('2026-06-05')), 'higher_line_after_fix');
+  // The fix opens its own line: the next one follows it.
+  assert.equal(read('06-11', record(), 'v2.18.0'), undefined);
 });
 
 test('a tag without a release dates its branch, even when a later release exists', () => {

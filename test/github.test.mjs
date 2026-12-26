@@ -25,8 +25,9 @@ test('fewer releases than GitHub counts is an outage, not a quiet day', async (t
 });
 
 test('a tag is dated by its commit, and its name never enters the query', async (t) => {
-  const asked = answer(t, { t0: { target: { committedDate: '2026-05-01T00:00:00Z' } }, t1: { target: { target: { committedDate: '2026-05-02T00:00:00Z' } } }, t2: null });
+  const asked = answer(t, { t0: { target: { committedDate: '2026-05-01T00:00:00Z' } }, t1: { target: { target: { committedDate: '2026-05-02T00:00:00Z' } } }, t2: { target: { committedDate: '2026-05-03T00:00:00Z' } }, t3: null });
   const dates = await readTagDates('acme/server', ['v2.2.0', 'v2.2.1', 'x") { id }'], 'token');
-  assert.deepEqual([...dates], [['v2.2.0', '2026-05-01T00:00:00Z'], ['v2.2.1', '2026-05-02T00:00:00Z']]);
+  assert.deepEqual([...dates], [['v2.2.0', '2026-05-01T00:00:00Z'], ['v2.2.1', '2026-05-02T00:00:00Z'], ['x") { id }', '2026-05-03T00:00:00Z']]);
   assert.ok(!asked[0].query.includes('id }') && asked[0].variables.t2 === 'refs/tags/x") { id }');
+  await assert.rejects(readTagDates('acme/server', ['a', 'b', 'c', 'd'], 'token'), /no date for a tag/);
 });
