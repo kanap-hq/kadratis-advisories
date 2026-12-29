@@ -1,30 +1,50 @@
 // Tries the model of reading.json on CVEs whose answer is known: node trial.mjs [--ask] [size]
-// Without --ask, it says what the trial would hold, and asks nothing. With it, ANTHROPIC_API_KEY pays, up to
-// BUDGET dollars. Needs GITHUB_TOKEN. It writes nothing in the feed, whatever reading.json says.
-// The answers are kept in trial.json: run again after a failure, it asks only what is missing.
+// Without --ask, it says what the trial would hold, and asks nothing. With it, it asks for an Anthropic key in
+// the terminal, that pays up to BUDGET dollars. Needs GITHUB_TOKEN. It writes nothing in the feed, whatever
+// reading.json says. The answers are kept in trial.json: run again after a failure, it asks only what is missing.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readProducts } from './src/products.mjs';
-import { ask, askClaude, readSettings, requestFor } from './src/reading.mjs';
+import { ask, askClaude, checkKey, readSettings, requestFor } from './src/reading.mjs';
+import { askSecret } from './src/secret.mjs';
 import { costOf, knownAnswers, openQuestions, runTrial, scoresOf, trapsOf } from './src/trial.mjs';
 
-/** Dollars per million tokens, claude-opus-5-6, read on 2026-12-29. Check them on the day of the trial. */
-const PRICES = { input: 4, output: 20 };
+/** Dollars per million tokens, read on 2026-12-29. Check them on the day of the trial. */
+const PRICES = { 'claude-sonnet-5-6': { input: 2, output: 10 }, 'claude-opus-5-6': { input: 4, output: 20 } };
 const BUDGET = 10;
 const FILE = 'trial.json';
 
-const key = process.env.ANTHROPIC_API_KEY;
-delete process.env.ANTHROPIC_API_KEY;
+const settings = readSettings();
+const prices = PRICES[settings.model];
 const token = process.env.GITHUB_TOKEN;
 const paid = process.argv.includes('--ask');
 const size = Number(process.argv.find((argument) => /^\d+$/.test(argument)) ?? 50);
-if (!token || (paid && !key)) {
-  console.error('Usage: GITHUB_TOKEN=… node trial.mjs [size], then with --ask and ANTHROPIC_API_KEY=…');
+if (!token || !prices) {
+  console.error(token ? `trial.mjs does not know the price of ${settings.model}` : 'Usage: GITHUB_TOKEN=… node trial.mjs [--ask] [size]');
   process.exit(2);
 }
 
-const settings = readSettings();
+/** A key that opens the model, checked before anything else: a bad one is known at once, not minutes later. */
+async function keyThatWorks() {
+  const given = process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_API_KEY;
+  for (let left = given ? 1 : 3; ; left -= 1) {
+    const key = given || await askSecret('Paste the Anthropic key, then press Enter: ');
+    try {
+      await checkKey(key, settings);
+      return key;
+    } catch (error) {
+      if (left === 1) throw error;
+      console.log(`${error.message}. Try again.`);
+    }
+  }
+}
+
+const key = paid ? await keyThatWorks().catch((error) => { console.error(error.message); process.exit(1); }) : null;
+if (paid) console.log(`The key works. Model: ${settings.model}. The trial stops at $${BUDGET}.`);
+console.log('Reading GitHub and CVE.org: two to four minutes.');
+
 // Red Hat's advisories have a fixed form, that leaves a model nothing to interpret: they are not asked for here.
 const products = Object.fromEntries(Object.entries(readProducts()).filter(([, product]) => !product.errata));
 const candidates = candidatesOf(await readSources(products, token));
@@ -40,8 +60,11 @@ console.log(`Text to send: ${Math.round(characters / Math.max(known.length, 1))}
 if (paid) {
   const { answers, failed, stopped } = await runTrial({
     known: [...known, ...traps], settings, held: existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : [],
-    asked: (request) => askClaude(request, key), budget: BUDGET, prices: PRICES,
-    save: (all) => writeFileSync(FILE, `${JSON.stringify(all, null, 1)}\n`),
+    asked: (request) => askClaude(request, key), budget: BUDGET, prices,
+    save: (all) => {
+      writeFileSync(FILE, `${JSON.stringify(all, null, 1)}\n`);
+      if (all.length % 5 === 0) console.log(`${all.length} answers, $${costOf(all, prices).toFixed(2)}`);
+    },
   });
   if (stopped) console.log(`STOPPED: ${stopped}. Run it again to go on.`);
   if (failed) console.log(`Questions that failed: ${failed}. Run it again to ask them.`);
@@ -55,6 +78,6 @@ if (paid) {
   for (const { cve, product, trap, outcome, caught, expected, given, reason } of [...real, ...trapped].filter((score) => score.outcome === 'wrong' || score.caught)) {
     console.log(`  ${outcome === 'wrong' ? 'WRONG' : 'kept out'}: ${cve} ${trap ?? product}: said ${given.join(', ') || 'nothing in the end'}, known ${expected.join(', ') || 'not fixed'}. ${JSON.stringify(reason)}`);
   }
-  const one = costOf(real, PRICES) / Math.max(real.length, 1);
-  console.log(`Cost of these answers: $${costOf([...real, ...trapped], PRICES).toFixed(2)}. For what is left aside today, once: $${(one * open).toFixed(2)}. Then about $${(one * recent).toFixed(2)} a month.`);
+  const one = costOf(real, prices) / Math.max(real.length, 1);
+  console.log(`Cost of these answers: $${costOf([...real, ...trapped], prices).toFixed(2)}. For what is left aside today, once: $${(one * open).toFixed(2)}. Then about $${(one * recent).toFixed(2)} a month.`);
 }

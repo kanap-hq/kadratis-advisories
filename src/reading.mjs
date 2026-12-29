@@ -17,7 +17,7 @@ export const READING = 'ai_reading';
 const QUESTION = 1;
 /** Above this many characters, a person reads: notes are never cut to fit. */
 const TEXT_LIMIT = 300_000;
-const URL_OF_API = 'https://api.anthropic.com/v1/messages';
+const API = 'https://api.anthropic.com/v1';
 
 /**
  * The reasons that only say the wording was not clear. Where the notes speak against the fix (`not_fixed`,
@@ -102,13 +102,12 @@ export const requestFor = ({ text }, { model, effort }) => ({
   output_config: { effort, format: { type: 'json_schema', schema: SCHEMA } },
 });
 
-/** Sends one request. The key goes to this address only, and never into an error. */
-export async function askClaude(request, key) {
+/** Calls the API. The key goes to this address only, and never into an error. */
+async function call(path, key, options, attempts) {
   return withRetries(async () => {
-    const response = await fetch(URL_OF_API, {
-      method: 'POST',
+    const response = await fetch(`${API}${path}`, {
+      ...options,
       headers: { authorization: `Bearer ${key}`, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
-      body: JSON.stringify(request),
       redirect: 'error',
       signal: AbortSignal.timeout(300_000),
     });
@@ -120,8 +119,14 @@ export async function askClaude(request, key) {
       throw Object.assign(new Error(`The model answered ${response.status}${kind}`), { final: response.status < 500 && response.status !== 429, after: after > 0 && after <= 120_000 ? after : undefined });
     }
     return response.json();
-  }, { attempts: 3, delay: 5000 });
+  }, { attempts, delay: 5000 });
 }
+
+/** Sends one request. */
+export const askClaude = (request, key) => call('/messages', key, { method: 'POST', body: JSON.stringify(request) }, 3);
+
+/** Fails when `key` does not open the model. Free: it reads the description of the model, and asks it nothing. */
+export const checkKey = (key, { model }) => call(`/models/${model}`, key, { method: 'GET' }, 1);
 
 /**
  * The answer in the response, or null: a refusal, an answer cut short, or one that does not follow the schema.

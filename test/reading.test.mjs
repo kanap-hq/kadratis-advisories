@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkProducts } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
-import { answerIn, askClaude, decisionOn, fingerprintOf, questionFor, READING, readAside, readReviews, readSettings, requestFor } from '../src/reading.mjs';
+import { answerIn, askClaude, checkKey, decisionOn, fingerprintOf, questionFor, READING, readAside, readReviews, readSettings, requestFor } from '../src/reading.mjs';
+import { askSecret } from '../src/secret.mjs';
 import { costOf, knownAnswers, openQuestions, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
 
 const CVE = 'CVE-2026-1000';
@@ -169,6 +171,27 @@ test('the request: one model, a fixed form for the answer, the key in its header
   assert.ok(!options.body.includes('secret-key'));
   await assert.rejects(askClaude(request, 'secret-key'), (error) => /answered 401 \(authentication_error\)$/.test(error.message) && !error.message.includes('secret'));
   assert.equal(calls.length, 2);
+  await assert.rejects(checkKey('secret-key', settings), (error) => /answered 401/.test(error.message) && !error.message.includes('secret'));
+  assert.deepEqual([calls[2][0], calls[2][1].method, calls[2][1].body, calls.length], ['https://api.anthropic.com/v1/models/claude-opus-5-6', 'GET', undefined, 3]);
+});
+
+test('a key is typed without being shown', async () => {
+  const typed = async (...chunks) => {
+    const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, setEncoding() {}, pause() {}, resume() {} });
+    let shown = '';
+    const asked = askSecret('Key: ', { input, output: { write: (text) => { shown += text; } } });
+    for (const chunk of chunks) input.emit('data', chunk);
+    return { secret: await asked.catch(({ message }) => message), shown };
+  };
+  assert.deepEqual(await typed('sk-1\r'), { secret: 'sk-1', shown: 'Key: ****\n' });
+  // A paste between its two marks, with a space; an empty line first; a character taken back.
+  assert.equal((await typed('\u001b[200~sk-1 \u001b[201~', '\r')).secret, 'sk-1');
+  assert.equal((await typed('\r', 'sk-12', '\u007f', '\n')).secret, 'sk-1');
+  const wrongKeys = await typed('\u0016', 'sk-1', '\r');
+  assert.match(wrongKeys.shown, /Ctrl\+Shift\+V/);
+  assert.equal(wrongKeys.secret, 'sk-1');
+  assert.equal((await typed('sk', '\u0003')).secret, 'Stopped');
+  await assert.rejects(askSecret('Key: ', { input: {} }), /No terminal/);
 });
 
 test('the trial counts what would have entered the feed', () => {

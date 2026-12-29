@@ -130,12 +130,11 @@ The notes travel as data, apart from the instructions. A page that tried to give
 
 To turn it on, in this order:
 
-1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one pays, up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit:
+1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one asks for a key in the terminal, checks it, pays up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit. The answers only hold for the model that `reading.json` names:
 
    ```sh
    GITHUB_TOKEN="$(gh auth token)" node trial.mjs
-   read -rsp 'Key: ' ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
-   GITHUB_TOKEN="$(gh auth token)" node trial.mjs --ask; unset ANTHROPIC_API_KEY
+   GITHUB_TOKEN="$(gh auth token)" node trial.mjs --ask
    ```
 
    It asks about 50 CVEs whose record gives the fixed versions for sure, hidden from the model, and about the 15 traps of `trial-traps.json`: invented releases that name a CVE without fixing it. Real notes hold almost none, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known.
