@@ -43,7 +43,7 @@ test('a key of another kind is refused, and an error never shows the key', () =>
 // The commands, run in a copy of the repository.
 const root = mkdtempSync(join(tmpdir(), 'advisories-'));
 test.after(() => rmSync(root, { recursive: true, force: true }));
-for (const name of ['src', 'package.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
+for (const name of ['src', 'package.json', 'reading.json', 'reviews.json', 'sign.mjs', 'verify.mjs', 'review.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
 writeFileSync(join(root, 'products.json'), JSON.stringify({ server: { name: 'Server', repository: 'acme/server', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['2.1'], cve_names: [['Acme', 'Server']], cpe_products: [] } }));
 mkdirSync(join(root, 'keys'));
 writeFileSync(join(root, 'keys/current.pub.pem'), current.open);
@@ -111,6 +111,36 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
   const lost = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' });
   assert.notEqual(lost.code, 0);
   assert.match(lost.output, /The feed in place is missing/);
+});
+
+test('what the model read is signed when the reading is on, and confirmed by a person only', async () => {
+  rmSync(join(root, 'feed'), { recursive: true, force: true });
+  const settings = JSON.parse(readFileSync(join(root, 'reading.json'), 'utf8'));
+  const read = { ...entry, status: 'to_confirm', method: 'ai_reading' };
+  const env = { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' };
+  prepare(serialize({ generated_at: minutesAgo(10), fixes: [read] }));
+  assert.match((await run('sign.mjs', [out], env)).output, /the reading by a model is off/);
+
+  writeFileSync(join(root, 'reading.json'), JSON.stringify({ ...settings, enabled: true }));
+  writeFileSync(join(out, 'readings.json'), '[]\n');
+  const signed = await run('sign.mjs', [out], env);
+  assert.equal(signed.code, 0, signed.output);
+  assert.equal(readFileSync(join(root, 'feed/readings.json'), 'utf8'), '[]\n');
+
+  const confirmed = serialize({ generated_at: minutesAgo(5), fixes: [{ ...read, status: 'confirmed' }] });
+  prepare(confirmed);
+  assert.match((await run('sign.mjs', [out], env)).output, /nobody accepted this entry/);
+  assert.match((await run('review.mjs')).output, /CVE-2026-1000 server\n {2}fixed in 2\.1\.4\n[^]*1 to review/);
+  assert.equal((await run('review.mjs', ['accept', 'CVE-2026-1001', 'server'])).code, 2);
+  assert.equal((await run('review.mjs', ['toString', 'CVE-2026-1000', 'server'])).code, 2);
+  assert.equal((await run('review.mjs', ['accept', 'CVE-2026-1000', 'server'])).code, 0);
+  assert.equal(JSON.parse(readFileSync(join(root, 'reviews.json'), 'utf8'))[0].decision, 'accepted');
+  assert.match((await run('review.mjs')).output, /Nothing to review/);
+  assert.equal((await run('sign.mjs', [out], env)).code, 0);
+
+  rmSync(join(out, 'readings.json'));
+  rmSync(join(root, 'feed'), { recursive: true });
+  for (const name of ['reading.json', 'reviews.json']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
 });
 
 test('the example of FORMAT.md verifies with its test key only', async () => {

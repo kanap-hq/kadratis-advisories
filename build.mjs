@@ -1,63 +1,50 @@
 // Reads the vendors' release notes and writes the next feed, unsigned, in a folder: node build.mjs <folder>
-// Needs GITHUB_TOKEN (read access to public repositories is enough). Holds no other secret.
+// Needs GITHUB_TOKEN (read access to public repositories is enough). Holds no other secret, unless `reading.json`
+// turns the reading by a model on: ANTHROPIC_API_KEY then pays for it.
 // It prints counts, product keys and CVE numbers only: the text of the notes never reaches the log.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
-import { readRecord } from './src/cve.mjs';
-import { doubtInNotes, entryFor, historyOf, mentionsOf, whyLifted } from './src/entries.mjs';
+import { doubtInNotes, entryFor, whyLifted } from './src/entries.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
 import { withRetries } from './src/github.mjs';
 import { merge } from './src/merge.mjs';
+import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
-import { sourceOf } from './src/sources.mjs';
+import { askClaude, readAside, readReadings, readReviews, readSettings } from './src/reading.mjs';
 
 const folder = process.argv[2];
 const token = process.env.GITHUB_TOKEN;
+const modelKey = process.env.ANTHROPIC_API_KEY;
+delete process.env.ANTHROPIC_API_KEY;
 if (!folder || !token) {
   console.error('Usage: GITHUB_TOKEN=… node build.mjs <folder>');
   process.exit(2);
 }
 
-/** Runs `task` on every item, a few at a time. The first failure stops the pass. */
-async function each(items, size, task) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: size }, async () => {
-    while (queue.length > 0) await task(queue.shift());
-  }));
-}
-
 // Taken before anything is read: a branch that opens during the pass is later than the feed.
 const now = instant(new Date());
 const products = readProducts();
+const settings = readSettings();
+if (settings.enabled && !modelKey) throw new Error('reading.json turns the reading on, and ANTHROPIC_API_KEY is missing');
 const previous = readPrevious();
 const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
 
-const sources = new Map();
-await each(Object.entries(products), 4, async ([key, product]) => {
-  const { releases, tags, tagDates, aside = new Map() } = await sourceOf(product).read(product, token);
-  if (releases.length === 0 || tags.length === 0) throw new Error(`${key}: no release or no tag read`);
-  const history = historyOf(product, releases, tags, tagDates);
-  sources.set(key, { product, releases, tags, history, aside });
-});
-
-const candidates = [];
-for (const [key, { product, history }] of sources) {
-  for (const [cve, mentions] of mentionsOf(history)) candidates.push({ cve, productKey: key, product, mentions, history });
-}
+const sources = await readSources(products, token);
+const candidates = candidatesOf(sources);
 
 // The notes alone already set some aside: their records are not worth a request.
-const records = new Map();
-const wanted = new Set(candidates.filter(({ mentions, history }) => !doubtInNotes(mentions, history)).map(({ cve }) => cve));
-await each(wanted, 12, async (cve) => records.set(cve, await readRecord(cve)));
+const wanted = candidates.filter(({ mentions, history }) => !doubtInNotes(mentions, history) || settings.enabled);
+const records = await readRecords(wanted.map(({ cve }) => cve));
 checkRecords(previous, records);
 
 const entries = [];
 const cleared = new Map();
 const reasons = new Map();
 const setAside = [];
+const left = [];
 for (const candidate of candidates) {
   const { entry, reason, cleared: branches } = entryFor({ ...candidate, record: records.get(candidate.cve) ?? null });
   if (entry) {
@@ -67,6 +54,7 @@ for (const candidate of candidates) {
     const item = { cve: candidate.cve, product: candidate.productKey, reason, named_in: candidate.mentions.map((mention) => mention.version) };
     reasons.set(keyOf(item), reason);
     setAside.push(item);
+    left.push({ candidate, reason });
   }
 }
 
@@ -76,6 +64,17 @@ for (const [key, { aside }] of sources) {
     reasons.set(keyOf({ product: key, cve }), reason);
     setAside.push({ cve, product: key, reason, named_in: [] });
   }
+}
+
+// Off today. What the model points at enters as `to_confirm`, and only a person makes it `confirmed`.
+let readings = null;
+if (settings.enabled) {
+  const read = await readAside({ left, records, readings: readReadings(new URL('feed/readings.json', ROOT)), reviews: readReviews(), settings, asked: (request) => askClaude(request, modelKey), now });
+  entries.push(...read.entries);
+  for (const [key, branches] of read.cleared) cleared.set(key, branches);
+  for (const key of read.refused) reasons.set(key, 'refused_by_review');
+  readings = read.readings;
+  console.log(`Read by the model: ${read.count.questions} left aside for their wording, ${read.count.asked} asked in this pass, ${read.count.failed} without an answer, ${read.entries.length} entries.`);
 }
 
 const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });
@@ -104,3 +103,4 @@ mkdirSync(folder, { recursive: true });
 writeFileSync(join(resolve(folder), 'feed.json'), text);
 writeFileSync(join(resolve(folder), 'withdrawn.json'), writeWithdrawn(withdrawn));
 writeFileSync(join(resolve(folder), 'set-aside.json'), writeWithdrawn(setAside));
+if (readings) writeFileSync(join(resolve(folder), 'readings.json'), writeWithdrawn(readings));

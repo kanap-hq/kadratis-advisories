@@ -78,6 +78,9 @@ test('the CVE record is a second opinion, unless it is older than the last advis
   const open = { ...built, versions: undefined };
   const advisories = { 'RHSA-2026:1001': document('RHSA-2026:1001', images('4.21.46')) };
   assert.equal((await run(openshift, 'red-hat-openshift', site(advisories), record([built, open]))).reason, 'component_still_affected');
+  // The list can carry a later date than the advisory: the record is weighed again, against the advisory itself.
+  const listedLater = async (url) => (url.includes('/csaf.json?') ? [{ CVEs: [CVE], released_on: '2026-12-29T00:00:00Z' }] : site(advisories)(url));
+  assert.equal((await run(openshift, 'red-hat-openshift', listedLater, record([built, open]))).reason, 'component_still_affected');
   assert.ok(!heldOpen([{ ...open, updatedAt: '2026-12-11T00:00:00Z' }], '2026-12-14T09:00:00+00:00'));
   assert.ok(!heldOpen([{ ...open, defaultStatus: 'unaffected', updatedAt: LATER }], '2026-12-14T09:00:00+00:00'));
   assert.equal((await run(openshift, 'red-hat-openshift', site(advisories), record([{ vendor: 'golang', product: 'net/http' }]))).reason, 'record_names_another_product');

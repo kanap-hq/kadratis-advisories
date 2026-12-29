@@ -1,7 +1,7 @@
 // Signs the feed prepared by build.mjs and puts it in place: node sign.mjs <folder>
 // The private key comes from FEED_SIGNING_KEY. It is never written, nor printed.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const pem = process.env.FEED_SIGNING_KEY;
@@ -37,4 +37,6 @@ mkdirSync(new URL('feed/', ROOT), { recursive: true });
 writeFileSync(new URL('feed/feed.json.gz', ROOT), bytes);
 writeFileSync(new URL('feed/feed.json.gz.sig', ROOT), signature);
 writeFileSync(new URL('feed/withdrawn.json', ROOT), writeWithdrawn(withdrawn));
+const readings = join(resolve(folder), 'readings.json');
+if (existsSync(readings)) copyFileSync(readings, new URL('feed/readings.json', ROOT));
 console.log(`Signed: ${next.fixes.length} entries, ${bytes.length} bytes.`);

@@ -73,6 +73,7 @@ test('a changelog that changes its form stops the pass', () => {
   assert.throws(() => read(section('21.0.13.0.10', 'February 31, 2026'), old), /newest section/);
   assert.throws(() => read(old, section('21.0.13.0.10', 'October 20, 2026')), /out of order/);
   assert.throws(() => read(section('21.0.13.0.10', 'October 20, 2026'), section('21.0.12.8.1', 'October 21, 2026')), /out of order/);
+  assert.throws(() => read(section('21.0.12.8.1', 'October 20, 2026'), section('21.0.13.0.10', 'July 21, 2026')), /out of order/);
   assert.throws(() => read(section('17.0.21.0.10', 'October 20, 2026')), /another branch/);
   assert.throws(() => read(section('21.0.13.0.10', 'October 20, 2026'), section('21.0.12.8.1', 'July 21, 2026', [CVE], '## Corretto for macOS')), /title that cannot be read/);
 });
