@@ -194,14 +194,19 @@ export function mentionsKept(answer, candidate) {
   return whole ? { mentions: kept } : { problem: 'incomplete' };
 }
 
-/** The versions that an advisory gives, checked the same way: `{ fixed }`, or `{ problem }`. `page`: see `problemInAdvisory`. */
+/**
+ * The versions that an advisory gives, checked the same way: `{ fixed, unlisted }`, or `{ problem }`. `page`: see
+ * `problemInAdvisory`. `unlisted`: the versions of a branch that nothing confirms. They are left out alone, and
+ * whoever writes the entry must keep a doubt on their branches.
+ */
 export function versionsKept(answer, page) {
-  const text = oneLine(page.text);
-  const problem = answer.releases.map((release) => problemInAdvisory(release, { ...page, text })).find(Boolean);
-  if (problem) return { problem };
-  const fixed = answer.releases.map(({ version }) => version).sort(compareVersions);
+  const read = answer.releases.map((release) => ({ version: release.version, problem: problemInAdvisory(release, page) }));
+  const wrong = read.find(({ problem }) => problem && problem !== 'unlisted');
+  if (wrong) return { problem: wrong.problem };
+  const [fixed, unlisted] = [null, 'unlisted'].map((state) => read.filter(({ problem }) => problem === state).map(({ version }) => version).sort(compareVersions));
+  if (fixed.length === 0) return { problem: 'unlisted' };
   const branches = new Set(fixed.map((version) => branchOf(version, page.product.branches)));
-  return branches.size === fixed.length ? { fixed } : { problem: 'incomplete' };
+  return branches.size === fixed.length ? { fixed, unlisted } : { problem: 'incomplete' };
 }
 
 /** The entry that `answer` gives, by the same rules as any other: `{ entry, cleared }`, `{ problem }`, or `{}`. */

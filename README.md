@@ -137,7 +137,7 @@ These checks prove that the vendor wrote these words about this version. They do
 [{ "cve": "CVE-2026-1000", "product": "grafana", "why": "The notes speak of a setting, not of a fix." }]
 ```
 
-**Advisories in free text.** The same reading exists for a vendor's security advisory, where one page gives the versions of several products (`askAdvisory` and `versionsKept` in `src/reading.mjs`). No product of `products.json` uses it yet. There, a version that has just come out is in no list, so its place is checked instead: in a branch where the vendor lists affected versions of this product, and after all of them. A version announced for later, a hot fix, and a version that is not made of numbers and dots are left out.
+**Advisories in free text.** The same reading exists for a vendor's security advisory, where one page gives the versions of several products (`askAdvisory` and `versionsKept` in `src/reading.mjs`). No product of `products.json` uses it yet. There, a version that has just come out is in no list, so its place is checked instead: in a branch where the vendor lists affected versions of this product, and after all of them. A branch where it lists none is left out, and stays in doubt. A version announced for later, a hot fix, and a version that is not made of numbers and dots are left out.
 
 The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released.
 

@@ -11,6 +11,7 @@ import { branchOf, compareVersions, inBranch, numbersOf } from './versions.mjs';
 export const PROBLEMS = {
   quote: 'a passage that is not on the page word for word',
   version: 'a version the vendor does not have for this product',
+  unlisted: 'a branch where the vendor lists no affected version of this product',
   product: 'a passage on something else than the product',
   numbering: 'a version that is not made of numbers and dots',
   wording: 'a passage that speaks against the fix',
@@ -31,11 +32,30 @@ const LAST_AFFECTED = [/(?:\bthrough|\bup to(?: and including)?|<=|≤)\s*$/i, /
 
 export const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
+/** The page on one line, and where its lines and its cells ended: a new line, or more than one space. */
+function layoutOf(page) {
+  const breaks = [];
+  let text = '';
+  for (const cell of page.trim().split(/\s*[\r\n]\s*|\s{2,}/)) {
+    if (text) breaks.push(text.length);
+    text += `${text ? ' ' : ''}${oneLine(cell)}`;
+  }
+  return { text, breaks };
+}
+
+/** What a page adds after a name, in the title of a table: `Acme Gateway Software Release`. */
+const AFTER_NAME = new Set(['software', 'release', 'releases', 'version', 'versions']);
+/**
+ * A name cut short is the name of another product: `UTD on IOS XE` runs on IOS XE and is not IOS XE, `Secure Email
+ * and Web Manager` is not Secure Email. What stands right before a name, and right after it.
+ */
+const CUT_SHORT = [/\b(?:on|in|for|with|within|inside|under)\s+(?:the\s+)?$/i, /^\s*(?:&|and\b|(?!(?:Software|Releases?|Versions?|First|Fixed|Affected|Vulnerable)\b)\p{Lu})/u];
+
 /** A name without what a page drops or adds at will: the vendor in front, `Software` at the end. */
 function bareName(text, vendors) {
   const words = nameKey(text).split(' ');
   if (words.length > 1 && vendors.has(words[0])) words.shift();
-  if (words.length > 1 && words.at(-1) === 'software') words.pop();
+  while (words.length > 1 && AFTER_NAME.has(words.at(-1))) words.pop();
   return words.join(' ');
 }
 
@@ -66,14 +86,15 @@ export function problemInNotes({ version, subject, passage }, { cve, product, me
 
 /**
  * The same for a version written in the text of a vendor's advisory, that can speak of several products.
- * `text`: the page on one line; `affected`: the versions of the product that the vendor's data hold as affected;
+ * `page`: its text, as published; `affected`: the versions of the product that the vendor's data hold as affected;
  * `others`: the names the page can give to the vendor's other products.
  *
  * A version that has just come out is in no list yet. Its place is known: in a branch where the vendor lists
  * affected versions of this product, and after all of them. The version of an engine, or of the product next to
  * it on the page, has no such place.
  */
-export function problemInAdvisory({ version, subject, passage }, { product, text, affected, others = [] }) {
+export function problemInAdvisory({ version, subject, passage }, { product, page, affected, others = [] }) {
+  const { text, breaks } = layoutOf(page);
   const at = passage ? text.indexOf(passage) : -1;
   // Twice on the page: nothing says which of the two the model read.
   if (at < 0 || passage.length > QUOTE_LIMIT || text.includes(passage, at + 1)) return 'quote';
@@ -85,13 +106,17 @@ export function problemInAdvisory({ version, subject, passage }, { product, text
 
   const named = subject ? text.lastIndexOf(subject, end - subject.length) : -1;
   if (named < 0 || !isProduct(subject, product)) return 'product';
+  // The rest of the same line, or of the same cell.
+  const [start, stop] = [breaks.findLast((each) => each <= named) ?? 0, breaks.find((each) => each >= named + subject.length)];
+  if (CUT_SHORT[0].test(text.slice(start, named)) || CUT_SHORT[1].test(text.slice(named + subject.length, stop))) return 'product';
   const between = ` ${nameKey(text.slice(named + subject.length, places.at(-1)))} `;
   if (others.some((other) => between.includes(` ${nameKey(other)} `))) return 'product';
 
   if (!numbersOf(version)) return 'numbering';
   const branch = branchOf(version, product.branches);
   const listed = affected.filter((other) => numbersOf(other) && inBranch(other, branch));
-  if (!product.branches.includes(branch) || listed.length === 0 || listed.some((other) => compareVersions(other, version) >= 0)) return 'version';
+  if (!product.branches.includes(branch) || listed.length === 0) return 'unlisted';
+  if (listed.some((other) => compareVersions(other, version) >= 0)) return 'version';
 
   const [aside = ''] = /^\s*\([^)]*\)/.exec(text.slice(end)) ?? [];
   const affectedHere = whole.some(([before, after]) => LAST_AFFECTED[0].test(before) || LAST_AFFECTED[1].test(after));
