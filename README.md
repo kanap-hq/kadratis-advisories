@@ -115,7 +115,7 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 
 ## The reading by a language model
 
-**It is off.** `reading.json` says so, no key exists, and no page is sent to anyone. The code is there, tested with simulated answers.
+**It is off.** `reading.json` says so, no workflow holds a key, and the robot sends no page to anyone. The code is there, tested with simulated answers.
 
 It is meant for the CVEs left out for their wording only, when nothing else gives the fixed versions. On 29 December 2026, without counting Red Hat, there are 72 of them, none later than 2025: it will be worth its cost with vendors who write in free text.
 
@@ -140,6 +140,8 @@ To turn it on, in this order:
    It asks about 50 CVEs whose record gives the fixed versions for sure, hidden from the model, and about the 15 traps of `trial-traps.json`: invented releases that name a CVE without fixing it. Real notes hold almost none, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known.
 
    The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 65 does not mean no error: it only says that the true rate is most likely under 5%.
+
+   On 2026-12-29, Claude Sonnet 5.6 gave no wrong version. Of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right. It cost $1.45.
 2. Choose who reviews, every week. `node review.mjs` lists what waits; `node review.mjs accept CVE-2026-1000 grafana`, or `refuse`, writes the decision in `reviews.json`, to commit.
 3. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
 4. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
