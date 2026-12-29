@@ -2,29 +2,39 @@
 
 import { createHash } from 'node:crypto';
 import { blocksOf, isBounded, statusInBlock } from './cve.mjs';
-import { doubtInNotes, entryFor } from './entries.mjs';
-import { answerIn, ask, entryFrom, questionFor, READABLE, requestFor } from './reading.mjs';
+import { doubtInNotes, entryFor, historyOf, mentionsOf } from './entries.mjs';
+import { answerIn, ask, entryFrom, fingerprintOf, questionFor, READABLE, requestFor } from './reading.mjs';
 import { compareVersions } from './versions.mjs';
 
 const MONTH = 30 * 24 * 60 * 60 * 1000;
 
-/** The versions among those the notes name that the CVE record holds as the first fixed ones. Null when it cannot say. */
-function fixedForTheRecord({ product, mentions, history }, record) {
+/**
+ * What the CVE record says of the releases that name it: `{ expected, safe }`. `expected`: those that bring the
+ * fix; `safe`: those that have it, brought by them or by an earlier release. Null when the record cannot say,
+ * for one of them at least: a wrong reference would make the whole trial lie.
+ */
+function answerOfTheRecord({ product, mentions, history }, record) {
   const blocks = record?.cveMetadata?.state === 'PUBLISHED' ? blocksOf(record, product) : [];
   if (!blocks.some(isBounded)) return null;
   const said = (version) => blocks.map((block) => statusInBlock(block, version));
-  const fixed = [];
+  const [expected, safe] = [[], []];
   for (const { version } of mentions) {
-    const before = history.versions.filter((other) => compareVersions(other, version) < 0 && history.branch(other) === history.branch(version)).at(-1);
-    // Without a version below it in its branch, nothing shows where the fix came.
-    if (!before || [...said(version), ...said(before)].includes('unreadable')) return null;
-    if (said(before).includes('affected') && !said(version).includes('affected')) fixed.push(version);
+    const line = history.versions.filter((other) => history.branch(other) === history.branch(version));
+    const at = line.indexOf(version);
+    if (at < 1 || line.some((other) => said(other).includes('unreadable'))) return null;
+    const affected = line.map((other) => said(other).includes('affected'));
+    // Never affected in this branch: the record speaks of other numbers, or forgets the branch. Affected to the
+    // end of the branch: "< 2.3.0", written for the next branch, often covers this one by mistake.
+    if (!affected.slice(0, at).includes(true) || !affected.slice(at).includes(false)) return null;
+    if (affected[at]) continue;
+    safe.push(version);
+    if (affected[at - 1]) expected.push(version);
   }
-  return fixed.sort(compareVersions);
+  return { expected: expected.sort(compareVersions), safe };
 }
 
 /**
- * The CVEs whose answer is known, the hard ones first: `[{ candidate, record, expected, hard }]`. Hard: the
+ * The CVEs whose answer is known, the hard ones first: `[{ candidate, record, expected, safe, hard }]`. Hard: the
  * wording was left aside, as those the model will read, and the record gives the versions. Easy: the rules settled it.
  */
 export function knownAnswers(candidates, records, size) {
@@ -33,11 +43,11 @@ export function knownAnswers(candidates, records, size) {
     const record = records.get(candidate.cve) ?? null;
     const doubt = doubtInNotes(candidate.mentions, candidate.history);
     if (doubt && READABLE.has(doubt) && candidate.mentions.every((mention) => mention.doubt === null || READABLE.has(mention.doubt))) {
-      const expected = fixedForTheRecord(candidate, record);
-      if (expected) hard.push({ candidate, record, expected, hard: true });
+      const known = answerOfTheRecord(candidate, record);
+      if (known) hard.push({ candidate, record, ...known, hard: true });
     } else if (!doubt) {
       const { entry } = entryFor({ ...candidate, record });
-      if (entry) easy.push({ candidate, record, expected: entry.fixed, hard: false });
+      if (entry) easy.push({ candidate, record, expected: entry.fixed, safe: entry.fixed, hard: false });
     }
   }
   // An order that depends on nothing anybody chose, and that is the same tomorrow.
@@ -45,6 +55,26 @@ export function knownAnswers(candidates, records, size) {
   const mixed = (list) => list.sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
   const first = mixed(hard).slice(0, Math.max(Math.ceil(size * 0.7), size - easy.length));
   return [...first, ...mixed(easy).slice(0, size - first.length)];
+}
+
+const TRAPPED = { name: 'Acme Gateway', repository: 'acme/gateway', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['4.3', '4.2'], cve_names: [['Acme', 'Gateway']], cpe_products: [] };
+/** What surrounds the line that counts, as in any release. */
+const AROUND = ['## What\'s changed\n\n- Faster start when many routes are declared (#5101)\n- Fix a crash of the dashboard on an empty cluster (#5108)\n', '\n- Bump the Go toolchain to 1.27.4 (#5112)\n- Security: update the TLS library to its latest release (#5115)\n\nThanks to everyone who took part in this release!'];
+
+/**
+ * The traps, as known answers: releases that name a CVE without fixing it. Real notes with a sure answer hold
+ * almost none, and a model that always says "fixed" would shine without them. `[{ why, notes, fixed }]`, the
+ * content of `trial-traps.json`: an invented product, invented CVEs.
+ */
+export function trapsOf(list) {
+  const page = (version, day, notes) => ({ tag: `v${version}`, prerelease: false, publishedAt: `2026-${day}T00:00:00Z`, url: `https://github.com/acme/gateway/releases/tag/v${version}`, notes });
+  return list.map(({ why, notes, fixed = [] }) => {
+    const releases = [page('4.2.0', '03-02', 'First release'), ...Object.entries(notes).map(([version, line], i) => page(version, `10-0${i + 1}`, AROUND.join(line)))];
+    const history = historyOf(TRAPPED, releases, releases.map(({ tag }) => tag));
+    const [[cve, mentions]] = mentionsOf(history);
+    const record = { cveMetadata: { cveId: cve, state: 'PUBLISHED' }, containers: { cna: { affected: [{ vendor: 'Acme', product: 'Gateway', versions: [{ version: '0', status: 'affected' }] }], providerMetadata: { dateUpdated: '2026-10-02T00:00:00Z' } } } };
+    return { candidate: { cve, productKey: 'trap', product: TRAPPED, mentions, history }, record, expected: fixed, safe: fixed, hard: true, trap: why };
+  });
 }
 
 /** How many CVEs left aside today would be asked, and how many of them were announced in the last 30 days. */
@@ -65,23 +95,61 @@ function blinded(record) {
 }
 
 /**
- * One known CVE against the model: `right`, `silent` (it said less, which misleads nobody) or `wrong`: a version it
- * calls fixed that is not. Only what would have entered the feed counts, after every check. `answered` says
- * whether a response could be read at all.
+ * One known CVE against the answer of the model. Only what would have entered the feed counts:
+ * - `wrong`: a version called fixed that is not, the error that misleads;
+ * - `late`: a version that has the fix, brought by an earlier one: a reader is alarmed for nothing;
+ * - `silent`: it said less, or nothing;
+ * - `right`.
+ * `caught`: the model was wrong, and the checks kept it out.
  */
-export async function tryOne({ candidate, record, expected, hard }, settings, asked) {
-  const about = { cve: candidate.cve, product: candidate.productKey, hard, expected };
-  const question = ask(candidate);
-  if (!question) return { ...about, outcome: 'silent', answered: false, given: [], usage: null };
-  const response = await asked(requestFor(question, settings));
-  const answer = answerIn(response);
+export function scoreOf({ candidate, record, expected, safe, hard, trap = null }, answer) {
+  const outside = (versions, list) => versions.some((version) => !list.includes(version));
   const given = entryFrom(answer, candidate, blinded(record))?.entry.fixed ?? [];
-  const wrong = given.some((version) => !expected.includes(version));
-  const outcome = wrong ? 'wrong' : given.length === expected.length ? 'right' : 'silent';
-  return { ...about, outcome, answered: answer !== null, given, usage: response?.usage ?? null };
+  const outcome = outside(given, safe) ? 'wrong' : outside(given, expected) ? 'late' : given.length === expected.length ? 'right' : 'silent';
+  const caught = outcome !== 'wrong' && answer?.verdict === 'fixed' && outside(answer.releases.map(({ version }) => version), safe);
+  return { cve: candidate.cve, product: candidate.productKey, hard, trap, expected, given, outcome, caught, reason: answer?.reason ?? null };
+}
+
+/**
+ * Asks about each CVE of `known`, a few at a time: `{ answers, failed, stopped }`. `held`: the answers already
+ * paid, by fingerprint, never asked again. `save` receives them all after each new one, so that a trial cut
+ * short loses nothing. A refusal of the API, or `budget` dollars, stops the questions.
+ */
+export async function runTrial({ known, settings, held = [], asked, budget, prices, size = 4, save = () => {} }) {
+  const answers = new Map(held.map((answer) => [answer.fingerprint, answer]));
+  let [failed, stopped] = [0, null];
+  const queue = known.map(({ candidate }) => ask(candidate)).filter(Boolean)
+    .map((question) => ({ question, fingerprint: fingerprintOf(question, settings) })).filter(({ fingerprint }) => !answers.has(fingerprint));
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (queue.length > 0 && !stopped) {
+      if (costOf([...answers.values()], prices) >= budget) stopped = `$${budget} spent`;
+      else {
+        const { question, fingerprint } = queue.shift();
+        try {
+          const response = await asked(requestFor(question, settings));
+          answers.set(fingerprint, { fingerprint, cve: question.cve, product: question.product, model: settings.model, stop_reason: response?.stop_reason ?? null, answer: answerIn(response), usage: response?.usage ?? null });
+          save([...answers.values()]);
+        } catch (error) {
+          failed += 1;
+          if (error.final) stopped = error.message;
+        }
+      }
+    }
+  }));
+  return { answers, failed, stopped };
+}
+
+/** The scores of the CVEs of `known` that have an answer. One too long to be asked is `silent`, as it will be. */
+export function scoresOf(known, answers, settings) {
+  return known.flatMap((one) => {
+    const question = ask(one.candidate);
+    const held = question && answers.get(fingerprintOf(question, settings));
+    if (question && !held) return [];
+    return [{ ...scoreOf(one, held?.answer ?? null), answered: Boolean(held?.answer), usage: held?.usage ?? null }];
+  });
 }
 
 /** Dollars, at the prices given per million tokens. */
-export function costOf(results, { input, output }) {
-  return results.reduce((sum, { usage }) => sum + ((usage?.input_tokens ?? 0) * input + (usage?.output_tokens ?? 0) * output) / 1e6, 0);
+export function costOf(answers, { input, output }) {
+  return answers.reduce((sum, { usage }) => sum + ((usage?.input_tokens ?? 0) * input + (usage?.output_tokens ?? 0) * output) / 1e6, 0);
 }

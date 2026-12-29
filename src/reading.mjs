@@ -112,7 +112,13 @@ export async function askClaude(request, key) {
       redirect: 'error',
       signal: AbortSignal.timeout(300_000),
     });
-    if (!response.ok) throw Object.assign(new Error(`The model answered ${response.status}`), { final: response.status < 500 && response.status !== 429 });
+    if (!response.ok) {
+      // The kind of error only: nothing else of the response reaches the log.
+      const { error } = await response.json().catch(() => ({}));
+      const kind = /^[a-z_]{1,60}$/.test(error?.type) ? ` (${error.type})` : '';
+      const after = Number(response.headers.get('retry-after')) * 1000;
+      throw Object.assign(new Error(`The model answered ${response.status}${kind}`), { final: response.status < 500 && response.status !== 429, after: after > 0 && after <= 120_000 ? after : undefined });
+    }
     return response.json();
   }, { attempts: 3, delay: 5000 });
 }

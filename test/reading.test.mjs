@@ -4,7 +4,7 @@ import test from 'node:test';
 import { checkProducts } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
 import { answerIn, askClaude, decisionOn, fingerprintOf, questionFor, READING, readAside, readReviews, readSettings, requestFor } from '../src/reading.mjs';
-import { costOf, knownAnswers, openQuestions, tryOne } from '../src/trial.mjs';
+import { costOf, knownAnswers, openQuestions, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
 
 const CVE = 'CVE-2026-1000';
 const NOW = '2026-12-29T00:00:00Z';
@@ -161,36 +161,84 @@ test('the request: one model, a fixed form for the answer, the key in its header
   assert.notEqual(fingerprintOf(question, settings), fingerprintOf(question, { ...settings, effort: 'low' }));
 
   const calls = [];
-  t.mock.method(globalThis, 'fetch', async (address, options) => { calls.push([address, options]); return new Response(calls.length === 1 ? JSON.stringify(said('unclear')) : 'secret-key is wrong', { status: calls.length === 1 ? 200 : 401 }); });
+  t.mock.method(globalThis, 'fetch', async (address, options) => { calls.push([address, options]); return new Response(JSON.stringify(calls.length === 1 ? said('unclear') : { error: { type: 'authentication_error', message: 'secret-key is wrong' } }), { status: calls.length === 1 ? 200 : 401 }); });
   assert.equal((await askClaude(request, 'secret-key')).stop_reason, 'end_turn');
   const [[address, options]] = calls;
   assert.equal(address, 'https://api.anthropic.com/v1/messages');
   assert.deepEqual([options.headers.authorization, options.headers['anthropic-version'], options.redirect], ['Bearer secret-key', '2026-10-21', 'error']);
   assert.ok(!options.body.includes('secret-key'));
-  await assert.rejects(askClaude(request, 'secret-key'), (error) => /answered 401/.test(error.message) && !error.message.includes('secret'));
+  await assert.rejects(askClaude(request, 'secret-key'), (error) => /answered 401 \(authentication_error\)$/.test(error.message) && !error.message.includes('secret'));
   assert.equal(calls.length, 2);
 });
 
-test('the trial counts what would have entered the feed', async () => {
+test('the trial counts what would have entered the feed', () => {
   const bounded = record([{ version: '0', lessThan: '2.1.9', status: 'affected' }, { version: '2.2.0', lessThan: '2.2.5', status: 'affected' }]);
   const candidate = candidateOf();
   const [known, ...others] = knownAnswers([candidate], new Map([[CVE, bounded]]), 50);
   assert.deepEqual([known.expected, known.hard, others.length], [['2.1.9', '2.2.5'], true, 0]);
-  // A record that holds these releases affected: the right answer is that nothing here is fixed.
-  const later = knownAnswers([candidate], new Map([[CVE, record([{ version: '0', lessThan: '2.3.0', status: 'affected' }])]]), 50);
-  assert.deepEqual(later[0].expected, []);
-  assert.deepEqual(knownAnswers([candidate], new Map([[CVE, record()]]), 50), []);
+  assert.deepEqual(known.safe, ['2.2.5', '2.1.9']);
+  const knownFor = (versions) => knownAnswers([candidate], new Map([[CVE, record(versions)]]), 50);
+  const ranges = (first, second) => [{ version: '0', lessThan: first, status: 'affected' }, { version: '2.2.0', lessThan: second, status: 'affected' }];
+  // Fixed one release before those that name it: they have the fix, and do not bring it.
+  const [earlier] = knownFor(ranges('2.1.8', '2.2.4'));
+  assert.deepEqual([earlier.expected, earlier.safe], [[], ['2.2.5', '2.1.9']]);
+  // No reference without a certain one: no bound, a branch held affected to its end, a branch the record forgets.
+  for (const versions of [undefined, [{ version: '0', lessThan: '2.3.0', status: 'affected' }], ranges('2.2.5', '2.2.5').slice(0, 1), ranges('2.1.9', '2.2.5').slice(1), [{ version: '0.1.0', lessThan: '0.1.9', status: 'affected' }]]) assert.deepEqual(knownFor(versions), []);
 
-  const outcome = async (one, response) => (await tryOne(one, settings, async () => response)).outcome;
-  assert.equal(await outcome(known, said('fixed', both)), 'right');
-  assert.equal(await outcome(known, said('unclear')), 'silent');
-  assert.equal(await outcome(later[0], said('unclear')), 'right');
+  const outcome = (one, response) => scoreOf(one, answerIn(response)).outcome;
+  assert.equal(outcome(known, said('fixed', both)), 'right');
+  assert.equal(outcome(known, said('unclear')), 'silent');
+  assert.equal(outcome(known, null), 'silent');
+  assert.equal(outcome(earlier, said('unclear')), 'right');
+  assert.equal(outcome(earlier, said('fixed', both)), 'late');
   // The record would have caught this one. Hidden from the rules, as it will be missing in real life, it counts.
-  assert.equal(await outcome(later[0], said('fixed', both)), 'wrong');
-  assert.equal(await outcome({ ...known, expected: ['2.1.9'] }, said('fixed', both)), 'wrong');
-  assert.equal((await tryOne(known, settings, async () => ({ stop_reason: 'refusal', content: [] }))).answered, false);
+  const still = { ...known, record: record(ranges('2.1.9', '2.2.6')), expected: ['2.1.9'], safe: ['2.1.9'] };
+  assert.equal(outcome(still, said('fixed', both)), 'wrong');
+  // Wrong too, but the passage is not in the notes: kept out, and counted apart.
+  const { outcome: kept, caught } = scoreOf(still, answerIn(said('fixed', [{ version: '2.2.5', passage: `Fixes ${CVE}` }, both[1]])));
+  assert.deepEqual([kept, caught], ['silent', true]);
 
   assert.equal(costOf([{ usage: { input_tokens: 1_000_000, output_tokens: 100_000 } }, { usage: null }], { input: 4, output: 20 }), 6);
   assert.deepEqual(openQuestions([candidate], new Map([[CVE, record()]]), Date.parse(NOW)), { open: 1, recent: 1 });
   assert.deepEqual(openQuestions([candidate], new Map([[CVE, bounded]]), Date.parse(NOW)), { open: 0, recent: 0 });
+});
+
+test('the traps: a model that says "fixed" to everything is found out', () => {
+  const traps = trapsOf(JSON.parse(readFileSync(new URL('../trial-traps.json', import.meta.url), 'utf8')));
+  assert.equal(traps.length, 15);
+  const credulous = traps.map((trap) => scoreOf(trap, answerIn(said('fixed', trap.candidate.mentions.map(({ version }) => {
+    const { notes } = trap.candidate.history.stable.find((each) => each.version === version);
+    return { version, passage: notes.split('\n').find((line) => line.includes(trap.candidate.cve)) };
+  })))));
+  assert.ok(credulous.every(({ outcome, caught }) => outcome === 'wrong' || caught));
+  // Most of them would really reach the model: the rules alone do not see them.
+  assert.ok(traps.filter(({ candidate, record }) => questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), record)).length >= 11);
+  assert.ok(traps.every((trap) => scoreOf(trap, answerIn(said('unclear'))).outcome === (trap.expected.length ? 'silent' : 'right')));
+});
+
+test('a trial cut short keeps what is paid, and stops at a refusal or at its budget', async () => {
+  const bounded = record([{ version: '0', lessThan: '2.1.9', status: 'affected' }, { version: '2.2.0', lessThan: '2.2.5', status: 'affected' }]);
+  // Four different questions: the notes differ by a dot.
+  const known = [1, 2, 3, 4].flatMap((n) => knownAnswers([candidateOf({ '2.2.5': `${VAGUE}${'.'.repeat(n)}` })], new Map([[CVE, bounded]]), 50));
+  const prices = { input: 4, output: 20 }; // each answer below costs 1.4 cents
+  const trial = async (asked, over = {}) => {
+    const calls = [];
+    const saved = [];
+    const result = await runTrial({ known, settings, budget: 10, prices, size: 1, asked: async (request) => { calls.push(request); return asked(calls.length); }, save: (all) => saved.push(all.length), ...over });
+    return { ...result, calls: calls.length, saved, scores: scoresOf(known, result.answers, settings) };
+  };
+  const whole = await trial(() => said('unclear'));
+  assert.deepEqual([whole.calls, whole.saved, whole.scores.length, whole.stopped], [4, [1, 2, 3, 4], 4, null]);
+
+  const refused = await trial((n) => { if (n === 3) throw Object.assign(new Error('The model answered 401'), { final: true }); return said('unclear'); });
+  assert.deepEqual([refused.calls, refused.failed, refused.stopped, refused.scores.length], [3, 1, 'The model answered 401', 2]);
+  const resumed = await trial(() => said('unclear'), { held: [...refused.answers.values()] });
+  assert.deepEqual([resumed.calls, resumed.scores.length], [2, 4]);
+
+  const outage = await trial((n) => { if (n === 1) throw new Error('The model answered 529'); return said('unclear'); });
+  assert.deepEqual([outage.calls, outage.failed, outage.stopped, outage.scores.length], [4, 1, null, 3]);
+  const dear = await trial(() => said('unclear'), { budget: 0.02 });
+  assert.deepEqual([dear.calls, dear.stopped], [2, '$0.02 spent']);
+  // Another model answers for itself.
+  assert.equal((await trial(() => said('unclear'), { held: [...whole.answers.values()], settings: { ...settings, model: 'claude-opus-5-5' } })).calls, 4);
 });

@@ -130,14 +130,17 @@ The notes travel as data, apart from the instructions. A page that tried to give
 
 To turn it on, in this order:
 
-1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one pays, with a key limited in spending and to one workspace, and prints the errors and the cost:
+1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one pays, up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit:
 
    ```sh
    GITHUB_TOKEN="$(gh auth token)" node trial.mjs
-   GITHUB_TOKEN="$(gh auth token)" ANTHROPIC_API_KEY=… node trial.mjs --ask
+   read -rsp 'Key: ' ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+   GITHUB_TOKEN="$(gh auth token)" node trial.mjs --ask; unset ANTHROPIC_API_KEY
    ```
 
-   One wrong version is one too many: read each of them before going further.
+   It asks about 50 CVEs whose record gives the fixed versions for sure, hidden from the model, and about the 15 traps of `trial-traps.json`: invented releases that name a CVE without fixing it. Real notes hold almost none, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known.
+
+   The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 65 does not mean no error: it only says that the true rate is most likely under 5%.
 2. Choose who reviews, every week. `node review.mjs` lists what waits; `node review.mjs accept CVE-2026-1000 grafana`, or `refuse`, writes the decision in `reviews.json`, to commit.
 3. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
 4. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.

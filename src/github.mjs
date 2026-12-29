@@ -27,7 +27,7 @@ export async function withRetries(task, { attempts = ATTEMPTS, delay = 2000 } = 
       return await task(attempt);
     } catch (error) {
       if (attempt >= attempts || error.final) throw error;
-      await wait(delay * 2 ** (attempt - 1));
+      await wait(error.after ?? delay * 2 ** (attempt - 1));
     }
   }
 }
