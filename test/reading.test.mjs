@@ -177,8 +177,8 @@ test('the request: one model, a fixed form for the answer, the key in its header
 
 test('a key is typed without being shown', async () => {
   const typed = async (...chunks) => {
-    const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode() {}, setEncoding() {}, pause() {}, resume() {} });
     let shown = '';
+    const input = Object.assign(new EventEmitter(), { isTTY: true, setRawMode(raw) { if (raw) assert.equal(shown, '', 'raw before the label'); }, setEncoding() {}, pause() {}, resume() {} });
     const asked = askSecret('Key: ', { input, output: { write: (text) => { shown += text; } } });
     for (const chunk of chunks) input.emit('data', chunk);
     return { secret: await asked.catch(({ message }) => message), shown };

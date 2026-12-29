@@ -33,8 +33,9 @@ export async function askSecret(label, { input = process.stdin, output = process
         }
       }
     }
-    output.write(label);
+    // Before the label: from the moment it asks, the terminal shows nothing by itself.
     input.setRawMode(true);
+    output.write(label);
     input.setEncoding('utf8');
     input.on('data', read);
     input.resume();
