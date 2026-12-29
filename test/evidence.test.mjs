@@ -10,7 +10,8 @@ const text = `Fixed Releases
   Acme Agent Release  First Fixed Release    7.4  7.4.13
 The fix is distributed to all Acme Secure AGW Software releases through an updated version of the Anti-Spam engine.
 Anti-Spam versions 3.13.3 and later contain the fix. Releases 9.20.4.54 and 9.24.11 are not affected by anything else.`;
-const page = { product: gateway, page: text, affected: ['9.18.4', '9.20.4', '9.20.4.10', '9.22.3', '9.24.10', '7.4.2'], others: ['Acme Agent'] };
+const CVE = 'CVE-2026-1000';
+const page = { cve: CVE, product: gateway, page: text, affected: ['9.18.4', '9.20.4', '9.20.4.10', '9.22.3', '9.24.10', '7.4.2'], others: ['Acme Agent'] };
 const AGW = 'Acme Secure AGW Software';
 const problem = (version, passage, subject = AGW, over = {}) => problemInAdvisory({ version, subject, passage }, { ...page, ...over });
 
@@ -67,6 +68,19 @@ test('an advisory: words changed, a version cut short, a passage found twice', (
   for (const [version, passage] of [['', '9.20 9.20.4.54'], ['9.20.4.54', '']]) assert.equal(problem(version, passage), 'quote');
 });
 
+test('an advisory: each vulnerability can have its own versions', () => {
+  const two = { page: `${AGW} Release  First Fixed Release\nCVE-2026-1001 and CVE-2026-1002:\n  9.24  9.24.11\n${CVE}, CVE-2026-1003\n  9.24  9.24.12\nCVE-2026-10001\n  9.24  9.24.13` };
+  assert.equal(problem('9.24.12', '9.24 9.24.12', AGW, two), null);
+  assert.equal(problem('9.24.11', '9.24 9.24.11', AGW, two), 'cve');
+  // A longer number is another CVE.
+  assert.equal(problem('9.24.13', '9.24 9.24.13', AGW, two), 'cve');
+  // Named in the same cell, or nowhere before the passage.
+  assert.equal(problem('9.24.12', `9.24.12 for ${CVE}`, AGW, { page: `${AGW}: 9.24.11 for CVE-2026-1001\nand 9.24.12 for ${CVE}` }), null);
+  assert.equal(problem('9.24.11', '9.24 9.24.11', AGW, { page: `${AGW}  9.24  9.24.11\nSee also CVE-2026-1001.` }), 'cve');
+  // A page that names no other one speaks of a single thing.
+  assert.equal(problem('9.24.11', '9.24 9.24.11', AGW, { page: `${AGW}  9.24  9.24.11\nSee ${CVE}.` }), null);
+});
+
 test('an advisory: a version still to come, or one that is affected', () => {
   // The passage stops before the date: the page is read further.
   const dated = { page: `${AGW} 9.22 9.22.4 (Jan 2027) 9.24 9.24.11 (build 7)` };
@@ -96,5 +110,5 @@ test('a product is known by its whole name', () => {
 });
 
 test('every problem has its words', () => {
-  for (const key of ['quote', 'version', 'unlisted', 'product', 'numbering', 'wording', 'incomplete']) assert.ok(PROBLEMS[key]);
+  for (const key of ['quote', 'version', 'unlisted', 'product', 'cve', 'numbering', 'wording', 'incomplete']) assert.ok(PROBLEMS[key]);
 });

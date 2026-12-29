@@ -13,6 +13,7 @@ export const PROBLEMS = {
   version: 'a version the vendor does not have for this product',
   unlisted: 'a branch where the vendor lists no affected version of this product',
   product: 'a passage on something else than the product',
+  cve: 'a passage on another vulnerability',
   numbering: 'a version that is not made of numbers and dots',
   wording: 'a passage that speaks against the fix',
   incomplete: 'a branch left without an answer, or answered twice',
@@ -86,14 +87,14 @@ export function problemInNotes({ version, subject, passage }, { cve, product, me
 
 /**
  * The same for a version written in the text of a vendor's advisory, that can speak of several products.
- * `page`: its text, as published; `affected`: the versions of the product that the vendor's data hold as affected;
- * `others`: the names the page can give to the vendor's other products.
+ * `page`: its text, as published; `affected`: the versions of the product that the vendor's data hold as affected
+ * by `cve`, and by no other; `others`: the names the page can give to the vendor's other products.
  *
  * A version that has just come out is in no list yet. Its place is known: in a branch where the vendor lists
  * affected versions of this product, and after all of them. The version of an engine, or of the product next to
  * it on the page, has no such place.
  */
-export function problemInAdvisory({ version, subject, passage }, { product, page, affected, others = [] }) {
+export function problemInAdvisory({ version, subject, passage }, { cve, product, page, affected, others = [] }) {
   const { text, breaks } = layoutOf(page);
   const at = passage ? text.indexOf(passage) : -1;
   // Twice on the page: nothing says which of the two the model read.
@@ -112,6 +113,11 @@ export function problemInAdvisory({ version, subject, passage }, { product, page
   if (!isProduct(called, product) || CUT_SHORT[0].test(text.slice(start, named)) || CUT_SHORT[1].test(text.slice(named + called.length, stop))) return 'product';
   const between = ` ${nameKey(text.slice(named + subject.length, places.at(-1)))} `;
   if (others.some((other) => between.includes(` ${nameKey(other)} `))) return 'product';
+
+  // One page can give each vulnerability its own versions. The last one it names, up to here, must be this one.
+  const speaksOf = (part) => part.match(/CVE-\d{4}-\d{4,19}/g) ?? [];
+  const cells = [0, ...breaks].map((from, i) => text.slice(from, breaks[i])).slice(0, breaks.filter((each) => each < end).length + 1);
+  if (speaksOf(text).some((each) => each !== cve) && !speaksOf(cells.findLast((cell) => speaksOf(cell).length > 0) ?? '').includes(cve)) return 'cve';
 
   if (!numbersOf(version)) return 'numbering';
   const branch = branchOf(version, product.branches);

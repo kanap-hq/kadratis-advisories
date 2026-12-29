@@ -177,8 +177,8 @@ test('the request: one model, a fixed form for the answer, the key in its header
   const request = requestFor(question, settings);
   assert.deepEqual([request.model, request.output_config.effort, request.output_config.format.type], ['claude-opus-5-6', 'high', 'json_schema']);
   assert.notEqual(fingerprintOf(question, settings), fingerprintOf(question, { ...settings, effort: 'low' }));
-  const advisory = requestFor(askAdvisory({ cve: CVE, productKey: 'acme', product: { ...product, called: ['Acme SRV'] }, title: 'Acme products', text: 'Fixed\n  releases' }), settings);
-  assert.deepEqual(JSON.parse(advisory.messages[0].content), { product: 'Acme Server, Acme SRV', title: 'Acme products', advisory: 'Fixed releases' });
+  const advisory = requestFor(askAdvisory({ cve: CVE, cves: [CVE, 'CVE-2026-1001'], productKey: 'acme', product: { ...product, called: ['Acme SRV'] }, title: 'Acme products', text: 'Fixed\n  releases' }), settings);
+  assert.deepEqual(JSON.parse(advisory.messages[0].content), { cve: CVE, other_cves: ['CVE-2026-1001'], product: 'Acme Server, Acme SRV', title: 'Acme products', advisory: 'Fixed releases' });
   assert.notEqual(advisory.system, request.system);
 
   const calls = [];
