@@ -1,7 +1,7 @@
 // The feed as text: written always the same way, and refused when it breaks FORMAT.md.
 
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { branchIsNewer, compareVersions, FIXED_VERSION } from './versions.mjs';
+import { branchIsNewer, compareVersions, isComparable, isVersion } from './versions.mjs';
 import { QUOTE_LIMIT } from './notes.mjs';
 
 export const FORMAT = 1;
@@ -57,11 +57,12 @@ function problemOf(entry) {
   if (!CVE_ID.test(entry.cve)) return 'cve';
   if (!PRODUCT_KEY.test(entry.product)) return 'product';
   if (!Array.isArray(entry.fixed) || entry.fixed.length < 1 || entry.fixed.length > 50) return 'fixed';
-  if (!entry.fixed.every((version) => typeof version === 'string' && FIXED_VERSION.test(version))) return 'fixed';
-  if (entry.fixed.some((version, i) => i > 0 && compareVersions(entry.fixed[i - 1], version) >= 0)) return 'fixed, out of order';
+  if (!entry.fixed.every(isVersion)) return 'fixed';
+  if (new Set(entry.fixed).size !== entry.fixed.length) return 'fixed, twice the same';
+  if (isComparable({ fixed: entry.fixed }) && entry.fixed.some((version, i) => i > 0 && compareVersions(entry.fixed[i - 1], version) >= 0)) return 'fixed, out of order';
   if (Object.hasOwn(entry, 'uncertain_from')) {
-    const from = entry.uncertain_from;
-    if (typeof from !== 'string' || !FIXED_VERSION.test(from) || !branchIsNewer(from, entry.fixed.at(-1))) return 'uncertain_from';
+    if (!isVersion(entry.uncertain_from)) return 'uncertain_from';
+    if (isComparable(entry) && !branchIsNewer(entry.uncertain_from, entry.fixed.at(-1))) return 'uncertain_from';
   }
   // A status this version does not know is accepted: it reads as `to_confirm`.
   if (typeof entry.status !== 'string' || !/^[a-z_]{1,40}$/.test(entry.status)) return 'status';

@@ -67,19 +67,32 @@ An entry of `fixes`:
 |---|---|---|
 | `cve` | `CVE-YYYY-NNNN…`, upper case | The vulnerability |
 | `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
-| `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
-| `uncertain_from` | branch key, optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
+| `fixed` | array of 1 to 50 [versions](#versions), none written twice | The first fixed release of each branch, at most one per branch. Ascending when all of them are digits and dots |
+| `uncertain_from` | branch key, written as a [version](#versions), optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
 | `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm` for an entry that is not certain. The robot writes `confirmed` only: what it doubts stays out. Accept any other value, and read it as `to_confirm` |
 | `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` is kept for the [reading by a language model](README.md#the-reading-by-a-language-model), which is off: the code checks each of its answers against the vendor's page |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
 | `source_url` | `https://` address | The vendor's page the quote comes from: a release on GitHub, a section of a changelog there, or an advisory of Red Hat |
 | `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be two passages of the same page, joined by ` […] `: the one that names the version, then the one that names the CVE |
 
-A version in `fixed` is made of digits and dots only (`^\d{1,9}(\.\d{1,9}){0,5}$`). Tag prefixes such as `v`, `release-` or `docker-v` are already removed. Pre-releases are never listed.
-
-`uncertain_from` is written the same way (`13.5`, `25`), and is always a newer branch than the last version of `fixed`. The branch may not be open yet: `4.23`, for a source that says nothing of the minor releases to come. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
+`uncertain_from` is a newer branch (`13.5`, `25`) than the last version of `fixed`, when all of them are digits and dots. The branch may not be open yet: `4.23`, for a source that says nothing of the minor releases to come. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
 
 `quote` comes from outside. It can hold Markdown or HTML markup. Show it as plain text, escaped, and never interpret it.
+
+### Versions
+
+A version, in `fixed` or in `uncertain_from`, has one of two forms:
+
+| Form | Pattern | Examples |
+|---|---|---|
+| Digits and dots | `^\d{1,9}(\.\d{1,9}){0,5}$` | `13.2.9`, `25` |
+| The vendor's own numbering | `^(?=.*\d)(?=.*[^\d.])[A-Za-z0-9](?:[A-Za-z0-9 ._()+-]{0,38}[A-Za-z0-9)])?$` | `15SU5`, `X15.5.20`, `3.3 Patch 12`, `9.4(5a)` |
+
+Any other text, `1..2` or seven numbers for instance, breaks the format.
+
+**A version in the vendor's own numbering is shown as written, and compared with nothing.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, the whole entry reads `to_confirm` for every installed version. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
+
+The robot writes digits and dots only today. It removes tag prefixes such as `v`, `release-` or `docker-v` first, and refuses to sign an entry that kept one: `v13.2.9` would be a valid version of the second form, and would lose its verdict. Pre-releases are never listed.
 
 ## What a reader does with the file
 
@@ -124,7 +137,7 @@ Apply the first line that matches.
 
 | # | Case | Verdict |
 |---|---|---|
-| 1 | The entry is not `confirmed`, the branch or the installed version is unreadable, or the installed version does not belong to the branch | `to_confirm` |
+| 1 | The entry is not `confirmed`, it holds a version in the vendor's own numbering, the branch or the installed version is unreadable, or the installed version does not belong to the branch | `to_confirm` |
 | 2 | The branch holds a fixed version, and the installed version is lower | `affected` |
 | 3 | The branch holds a fixed version, and the numbers are equal, but the installed version carries a pre-release suffix (`13.2.9-rc.1`) | `to_confirm` |
 | 4 | The branch holds a fixed version, and the installed version is equal or later | `fixed` |

@@ -7,6 +7,7 @@ import { quotes } from './quotes.mjs';
 import { READING, readingProblem, readRefused, readSettings } from './reading.mjs';
 import { sourceOf } from './sources.mjs';
 import { versionOfTag } from './tags.mjs';
+import { isComparable } from './versions.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
 export const USUAL = { added: 150, removed: 40, share: 0.2 };
@@ -93,7 +94,11 @@ export function checkNotes(previous, sources, accepted) {
   }
 }
 
-/** What can be checked without the network, right before signing: the entry belongs to a product read here. */
+/**
+ * What can be checked without the network, right before signing: the entry belongs to a product read
+ * here, and its versions are digits and dots. The format allows others, which compare with nothing: a tag
+ * prefix left in place (`v13.2.9`) would lose the verdict without an error.
+ */
 export function checkProducts(fixes, products, reading = { settings: readSettings(), refused: readRefused() }) {
   for (const entry of fixes) {
     const product = Object.hasOwn(products, entry.product) ? products[entry.product] : null;
@@ -103,6 +108,7 @@ export function checkProducts(fixes, products, reading = { settings: readSetting
       const unread = readingProblem(entry, reading);
       if (unread) throw new Error(`${keyOf(entry)}: ${unread}`);
     } else if (entry.status !== 'confirmed' || entry.method !== source.method) throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
+    if (!isComparable(entry)) throw new Error(`${keyOf(entry)}: the robot writes versions of digits and dots only`);
     const problem = source.pageProblem(product, entry);
     if (problem) throw new Error(`${keyOf(entry)}: the source is not ${problem}`);
   }

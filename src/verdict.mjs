@@ -1,7 +1,7 @@
 // How a reader applies an entry to an installed version: the rules of FORMAT.md, line by line.
 // The robot does not publish verdicts. It uses these rules to test its own entries.
 
-import { branchIsNewer, compareNumbers, compareVersions, inBranch, numbersOf } from './versions.mjs';
+import { branchIsNewer, compareNumbers, compareVersions, inBranch, isComparable, numbersOf } from './versions.mjs';
 
 /** An optional `v`, one to six numbers, then a suffix. An epoch (`2:1.30.0`) or a seventh number is not readable. */
 const INSTALLED = /^v?(\d{1,9}(?:\.\d{1,9}){0,5})(?![\d:]|\.\d)(.*)$/i;
@@ -15,7 +15,7 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{
 export function verdict(entry, branch, installed, { branchReleased, generatedAt } = {}) {
   const read = INSTALLED.exec(String(installed ?? '').trim());
   const key = numbersOf(String(branch ?? ''));
-  if (entry.status !== 'confirmed' || !key || !read) return 'to_confirm';
+  if (entry.status !== 'confirmed' || !isComparable(entry) || !key || !read) return 'to_confirm';
   const version = numbersOf(read[1]);
   if (!inBranch(read[1], branch)) return 'to_confirm';
   const suffix = read[2];

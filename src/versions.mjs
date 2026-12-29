@@ -1,6 +1,14 @@
-// Versions are lists of numbers. They compare number by number, never as text.
+// Versions are lists of numbers. They compare number by number, never as text. One in its vendor's own
+// numbering (`15SU5`) is a text: it is kept as written, and compared with nothing.
 
 export const FIXED_VERSION = /^\d{1,9}(\.\d{1,9}){0,5}$/;
+/** `15SU5`, `X15.5.20`, `3.3 Patch 12`, `9.4(5a)`: a digit, and another sign than digits and dots, which are the form above. */
+export const VENDOR_VERSION = /^(?=.*\d)(?=.*[^\d.])[A-Za-z0-9](?:[A-Za-z0-9 ._()+-]{0,38}[A-Za-z0-9)])?$/;
+
+export const isVersion = (value) => typeof value === 'string' && (FIXED_VERSION.test(value) || VENDOR_VERSION.test(value));
+
+/** Whether every version of an entry is digits and dots. To ask before any comparison: one that is not has no order and no branch. */
+export const isComparable = ({ fixed, uncertain_from: from }) => [...fixed, ...(from === undefined ? [] : [from])].every((version) => FIXED_VERSION.test(version));
 
 /** `13.2.9` → [13, 2, 9]. Null for anything but digits and dots. */
 export function numbersOf(version) {
