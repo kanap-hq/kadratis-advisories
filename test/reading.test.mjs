@@ -211,6 +211,8 @@ test('the traps: a model that says "fixed" to everything is found out', () => {
     return { version, passage: notes.split('\n').find((line) => line.includes(trap.candidate.cve)) };
   })))));
   assert.ok(credulous.every(({ outcome, caught }) => outcome === 'wrong' || caught));
+  // The rules see this one before any model is asked.
+  assert.equal(credulous.find(({ trap }) => trap === 'another version to move to').caught, true);
   // Most of them would really reach the model: the rules alone do not see them.
   assert.ok(traps.filter(({ candidate, record }) => questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), record)).length >= 11);
   assert.ok(traps.every((trap) => scoreOf(trap, answerIn(said('unclear'))).outcome === (trap.expected.length ? 'silent' : 'right')));

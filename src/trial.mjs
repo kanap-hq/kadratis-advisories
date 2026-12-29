@@ -104,7 +104,9 @@ function blinded(record) {
  */
 export function scoreOf({ candidate, record, expected, safe, hard, trap = null }, answer) {
   const outside = (versions, list) => versions.some((version) => !list.includes(version));
-  const given = entryFrom(answer, candidate, blinded(record))?.entry.fixed ?? [];
+  // Some traps never reach the model outside the trial: the rules see them first.
+  const stopped = trap !== null && !questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), record);
+  const given = stopped ? [] : entryFrom(answer, candidate, blinded(record))?.entry.fixed ?? [];
   const outcome = outside(given, safe) ? 'wrong' : outside(given, expected) ? 'late' : given.length === expected.length ? 'right' : 'silent';
   const caught = outcome !== 'wrong' && answer?.verdict === 'fixed' && outside(answer.releases.map(({ version }) => version), safe);
   return { cve: candidate.cve, product: candidate.productKey, hard, trap, expected, given, outcome, caught, reason: answer?.reason ?? null };
