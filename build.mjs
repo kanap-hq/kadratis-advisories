@@ -7,13 +7,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
 import { doubtInNotes, entryFor, whyLifted } from './src/entries.mjs';
+import { PROBLEMS } from './src/evidence.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
 import { withRetries } from './src/github.mjs';
 import { merge } from './src/merge.mjs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
-import { askClaude, readAside, readReadings, readReviews, readSettings } from './src/reading.mjs';
+import { askClaude, readAside, readReadings, readRefused, readSettings } from './src/reading.mjs';
 
 const folder = process.argv[2];
 const token = process.env.GITHUB_TOKEN;
@@ -66,15 +67,16 @@ for (const [key, { aside }] of sources) {
   }
 }
 
-// Off today. What the model points at enters as `to_confirm`, and only a person makes it `confirmed`.
+// Off today. What the model points at enters once the code has checked it: the quote, the version, the product.
 let readings = null;
 if (settings.enabled) {
-  const read = await readAside({ left, records, readings: readReadings(new URL('feed/readings.json', ROOT)), reviews: readReviews(), settings, asked: (request) => askClaude(request, modelKey), now });
+  const read = await readAside({ left, records, readings: readReadings(new URL('feed/readings.json', ROOT)), refused: readRefused(), settings, asked: (request) => askClaude(request, modelKey), now });
   entries.push(...read.entries);
   for (const [key, branches] of read.cleared) cleared.set(key, branches);
-  for (const key of read.refused) reasons.set(key, 'refused_by_review');
+  for (const key of read.refused) reasons.set(key, 'taken_back');
   readings = read.readings;
   console.log(`Read by the model: ${read.count.questions} left aside for their wording, ${read.count.asked} asked in this pass, ${read.count.failed} without an answer, ${read.entries.length} entries.`);
+  for (const [problem, number] of Object.entries(read.problems)) console.log(`Discarded for ${PROBLEMS[problem]}: ${number}.`);
 }
 
 const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });

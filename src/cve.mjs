@@ -18,7 +18,7 @@ export async function readRecord(cve) {
   });
 }
 
-const nameKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const nameKey = (text) => String(text ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 /**
  * The blocks of the record that describe `product`: by name, by CPE, or by source repository.

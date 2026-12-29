@@ -4,7 +4,7 @@ import { keyOf, namesCve } from './feed.mjs';
 import { isLifted, LIFTED, REASONS } from './merge.mjs';
 import { historyOf } from './entries.mjs';
 import { quotes } from './quotes.mjs';
-import { READING, readingProblem, readReviews, readSettings } from './reading.mjs';
+import { READING, readingProblem, readRefused, readSettings } from './reading.mjs';
 import { sourceOf } from './sources.mjs';
 import { versionOfTag } from './tags.mjs';
 
@@ -94,7 +94,7 @@ export function checkNotes(previous, sources, accepted) {
 }
 
 /** What can be checked without the network, right before signing: the entry belongs to a product read here. */
-export function checkProducts(fixes, products, reading = { settings: readSettings(), reviews: readReviews() }) {
+export function checkProducts(fixes, products, reading = { settings: readSettings(), refused: readRefused() }) {
   for (const entry of fixes) {
     const product = Object.hasOwn(products, entry.product) ? products[entry.product] : null;
     if (!product) throw new Error(`${keyOf(entry)}: products.json does not list this product`);

@@ -11,7 +11,7 @@ Many CVE records name a product without saying which release brings the fix. The
 | `feed/withdrawn.json` | What left the feed, when and why |
 | `keys/` | The public keys that verify the feed |
 | `products.json` | The products read, where their vendor speaks, and how their versions are written |
-| `reading.json`, `reviews.json` | The [reading by a language model](#the-reading-by-a-language-model), switched off |
+| `reading.json`, `refused.json` | The [reading by a language model](#the-reading-by-a-language-model), switched off, and the entries a person took back from it |
 | [FORMAT.md](FORMAT.md) | Every field, and how to read an entry against an installed version |
 
 ## What an entry means
@@ -119,14 +119,27 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 
 It is meant for the CVEs left out for their wording only, when nothing else gives the fixed versions. On 29 December 2026, without counting Red Hat, there are 72 of them, none later than 2025: it will be worth its cost with vendors who write in free text.
 
-The model reads the notes of the releases that name the CVE. It answers with versions, and with the line that says so. It decides nothing:
+One model reads the page, once. It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass:
 
-- The versions must be among the releases that name the CVE, and each line must be in the notes of its release, word for word. One wrong line discards the whole answer.
-- Every other rule of this page still applies. Where the notes or the CVE record speak against the fix, the model is not even asked.
-- What remains enters as `to_confirm`, with the method `ai_reading`. A person makes it `confirmed`, for these versions and this quote only: when either changes, the review starts again.
+1. **The quote.** The words are on the vendor's page, one after the other, exactly as given, and they name the CVE.
+2. **The version.** The vendor released it, for this product.
+3. **The product.** The words speak of the product itself. An agent, a chart, an image or an engine delivered apart has its own versions.
+
+One version that fails discards the whole answer. Then:
+
+- Every other rule of this page still applies. Where the notes or the CVE record speak against the fix, or of something else than the product, the model is not even asked.
+- What remains enters as `confirmed`, with the method `ai_reading`: a reader can always tell these entries from the others.
 - Without an answer, the CVE stays out, and the pass goes on.
 
-The notes travel as data, apart from the instructions. A page that tried to give orders to the model could not add a version that the vendor's notes do not name.
+These checks prove that the vendor wrote these words about this version. They do not prove that the model understood them: "see CVE-2026-1000" is a true quote, and fixes nothing. That is what the trial below measures, and why a wrong entry must be easy to take back: add it to `refused.json`, with the reason, and the next pass withdraws it. It stays out for as long as it is listed there.
+
+```json
+[{ "cve": "CVE-2026-1000", "product": "grafana", "why": "The notes speak of a setting, not of a fix." }]
+```
+
+**Advisories in free text.** The same reading exists for a vendor's security advisory, where one page gives the versions of several products (`askAdvisory` and `versionsKept` in `src/reading.mjs`). No product of `products.json` uses it yet. There, a version that has just come out is in no list, so its place is checked instead: in a branch where the vendor lists affected versions of this product, and after all of them. A version announced for later, a hot fix, and a version that is not made of numbers and dots are left out.
+
+The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released.
 
 To turn it on, in this order:
 
@@ -141,10 +154,9 @@ To turn it on, in this order:
 
    The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 65 does not mean no error: it only says that the true rate is most likely under 5%.
 
-   On 2026-12-29, Claude Sonnet 5.6 gave no wrong version. Of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right. It cost $1.45.
-2. Choose who reviews, every week. `node review.mjs` lists what waits; `node review.mjs accept CVE-2026-1000 grafana`, or `refuse`, writes the decision in `reviews.json`, to commit.
-3. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
-4. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
+   On 2026-12-29, Claude Sonnet 5.6 gave no wrong version. Of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right. It cost $1.45. The question has changed since, to ask for the product too: the trial is to be run again. It holds release notes only: advisories need known answers and traps of their own before any vendor is read that way.
+2. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
+3. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
 
 ## When a pass fails
 

@@ -69,8 +69,8 @@ An entry of `fixes`:
 | `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
 | `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
 | `uncertain_from` | branch key, optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
-| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only: `to_confirm` is kept for the [reading by a language model](README.md#the-reading-by-a-language-model), which is off. Accept any other value, and read it as `to_confirm` |
-| `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` is kept for the reading by a language model |
+| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm` for an entry that is not certain. The robot writes `confirmed` only: what it doubts stays out. Accept any other value, and read it as `to_confirm` |
+| `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` is kept for the [reading by a language model](README.md#the-reading-by-a-language-model), which is off: the code checks each of its answers against the vendor's page |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
 | `source_url` | `https://` address | The vendor's page the quote comes from: a release on GitHub, a section of a changelog there, or an advisory of Red Hat |
 | `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be two passages of the same page, joined by ` […] `: the one that names the version, then the one that names the CVE |
