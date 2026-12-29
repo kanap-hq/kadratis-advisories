@@ -2,7 +2,7 @@
 
 A public file that says in which version each vulnerability is fixed, with its source. [Kadratis](https://kadratis.com) reads it; anyone can.
 
-Many CVE records name a product without saying which release brings the fix. The vendor often says it, in the notes of the release itself. A robot reads those notes every 6 hours, keeps what is certain, and signs the result.
+Many CVE records name a product without saying which release brings the fix. The vendor often says it: in the notes of the release, in a changelog, in a security advisory. A robot reads those pages every 6 hours, keeps what is certain, and signs the result.
 
 | File | Content |
 |---|---|
@@ -10,14 +10,28 @@ Many CVE records name a product without saying which release brings the fix. The
 | `feed/feed.json.gz.sig` | Its Ed25519 signature |
 | `feed/withdrawn.json` | What left the feed, when and why |
 | `keys/` | The public keys that verify the feed |
-| `products.json` | The products read, their repository and their tags |
+| `products.json` | The products read, where their vendor speaks, and how their versions are written |
+| `reading.json`, `reviews.json` | The [reading by a language model](#the-reading-by-a-language-model), switched off |
 | [FORMAT.md](FORMAT.md) | Every field, and how to read an entry against an installed version |
 
 ## What an entry means
 
 "Grafana's own notes for 13.2.9 say that this release fixes CVE-2026-142621." The entry carries the quote and the address of the page.
 
-**A missing entry says nothing.** The feed covers the products of `products.json` that publish their notes on GitHub, and leaves out everything doubtful. It completes the CVE records and the NVD, and replaces neither.
+**A missing entry says nothing.** The feed covers the products of `products.json`, and leaves out everything doubtful. It completes the CVE records and the NVD, and replaces neither.
+
+## What the robot reads
+
+| Source | Products | What counts as an announcement |
+|---|---|---|
+| Release notes on GitHub | All but the ones below | A passage that names the CVE and speaks of its repair |
+| Changelogs on GitHub | Amazon Corretto | A row of the table "The following CVEs are addressed in…", in the section of that very version |
+| Red Hat's security advisories | OpenShift Container Platform, Satellite | An advisory whose title names the version of the product, and that lists the CVE among its fixes |
+
+What these sources do not say:
+
+- **A Red Hat advisory says which version brings the fix. It does not say whether a given server has it.** The feed covers the advisories published since 1 January 2026. It leaves out every CVE for which Red Hat still holds a component of the product affected, unfixed or under investigation, and every advisory whose title gives no version. That is most of them.
+- **Amazon does not name every CVE for every branch.** A branch that no changelog mentions for a CVE is not listed as fixed.
 
 ## Verify the signature
 
@@ -66,6 +80,15 @@ A reader takes a branch newer than the last fixed version as not concerned. That
 
 Both limits come from the full release history of the products read, compared with the versions given by the NVD and CVE.org. Of the newer branches already open at the time of a fix, 42 out of 94 were affected. Of those opened within 90 days after it, 1 out of 276 was.
 
+### Changelogs and advisories
+
+The same rules apply to every source. These come on top:
+
+- **Changelogs.** The form is read strictly. A CVE named anywhere but in the table stays out. A changelog whose newest section cannot be read, or whose versions or dates are out of order, stops the pass.
+- **Red Hat.** Every advisory that Red Hat gives for the CVE and the product must name a version, and must hold the CVE as fixed and nothing else. The CVE stays out when its record, updated after the last advisory, still holds a component affected, or when the record of a later CVE names it: "incomplete fix of CVE-…" says that the first fix was not whole. An advisory says nothing of the minor releases still to come, so the entry always carries `uncertain_from`.
+
+There, the quote is made of two passages of the page: the title that names the version, and the line that names the CVE.
+
 ## Run it
 
 There is nothing to install.
@@ -78,17 +101,54 @@ node check-freshness.mjs                                # exit code 1 when the p
 
 `out/set-aside.json` lists every CVE left out, with its reason.
 
-To add a product, describe it in `products.json`: its key in the Kadratis catalog, its repository, the pattern of its stable tags, its branches, and the names CVE records give it. The versions behind those names must be the numbers of the repository; a rebuild with its own numbers goes under `other_numbering`.
+To add a product, describe it in `products.json`: its key in the Kadratis catalog, where its vendor speaks, the pattern of its stable versions, its branches, and the names CVE records give it. The vendor speaks in one of these places:
+
+- `repository`: a GitHub repository with release notes;
+- `changelogs`: one repository per branch (`{branch}` in its name), with the branch of git and the file to read. The sections must have the form of Amazon Corretto's;
+- `errata`: Red Hat's advisories. `packages` are the names to ask for, `products` the product in Red Hat's data, `title` the titles that name a version, `since` the first day read.
+
+The versions behind the names of the CVE records must be the vendor's own numbers; a rebuild with its own numbers goes under `other_numbering`.
 
 ## First run
 
 Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a scheduled pass fails: a feed that was lost must not pass for a first run.
+
+## The reading by a language model
+
+**It is off.** `reading.json` says so, no key exists, and no page is sent to anyone. The code is there, tested with simulated answers.
+
+It is meant for the CVEs left out for their wording only, when nothing else gives the fixed versions. On 29 December 2026, without counting Red Hat, there are 72 of them, none later than 2025: it will be worth its cost with vendors who write in free text.
+
+The model reads the notes of the releases that name the CVE. It answers with versions, and with the line that says so. It decides nothing:
+
+- The versions must be among the releases that name the CVE, and each line must be in the notes of its release, word for word. One wrong line discards the whole answer.
+- Every other rule of this page still applies. Where the notes or the CVE record speak against the fix, the model is not even asked.
+- What remains enters as `to_confirm`, with the method `ai_reading`. A person makes it `confirmed`, for these versions and this quote only: when either changes, the review starts again.
+- Without an answer, the CVE stays out, and the pass goes on.
+
+The notes travel as data, apart from the instructions. A page that tried to give orders to the model could not add a version that the vendor's notes do not name.
+
+To turn it on, in this order:
+
+1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one pays, with a key limited in spending and to one workspace, and prints the errors and the cost:
+
+   ```sh
+   GITHUB_TOKEN="$(gh auth token)" node trial.mjs
+   GITHUB_TOKEN="$(gh auth token)" ANTHROPIC_API_KEY=… node trial.mjs --ask
+   ```
+
+   One wrong version is one too many: read each of them before going further.
+2. Choose who reviews, every week. `node review.mjs` lists what waits; `node review.mjs accept CVE-2026-1000 grafana`, or `refuse`, writes the decision in `reviews.json`, to commit.
+3. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
+4. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
 
 ## When a pass fails
 
 - **Unusual volume, or most entries of a product left.** Read the counts in the log, printed before the failure. If the change is real, run the *Feed* workflow by hand with *accept_volume*.
 - **Notes that gave an entry are now empty.** Look at the page. If the vendor emptied it, run the workflow by hand with *accept_volume*.
 - **A repository changed its name.** Check that it is the same project, then update `products.json`.
+- **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. When it lasts, remove the two products from `products.json` and run the workflow by hand with *accept_volume*: their entries leave the feed with a written reason, and the other products are updated again.
+- **A changelog can no longer be read.** Its form has changed. Look at the page, then at `src/changelog.mjs`.
 - **A wrong signature on the feed in place, or a missing feed.** Someone changed the files outside the workflow. Restore the last commit of the robot.
 - **Fewer releases than GitHub counts, a tag without a date, a record CVE.org no longer finds.** A source is failing. The next pass tries again; look into it when it lasts more than a day.
 
@@ -113,3 +173,5 @@ It lives in the `publish` environment, and one step of one job reads it.
 - **The data** (`feed/`, `example/` and `products.json`): [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
 
 These conditions apply when you share the data: using it inside your company asks for nothing. The passages quoted from release notes belong to their publishers.
+
+The entries of OpenShift and Satellite are drawn from the [Red Hat Security Data](https://security.access.redhat.com/data/), © Red Hat, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each one links to the original advisory. The versions were extracted by this robot; Red Hat has not reviewed them.

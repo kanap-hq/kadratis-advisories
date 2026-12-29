@@ -69,15 +69,15 @@ An entry of `fixes`:
 | `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
 | `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
 | `uncertain_from` | branch key, optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
-| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only. Accept any other value, and read it as `to_confirm` |
-| `method` | text | How the entry was found. Today: `release_notes` |
+| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only: `to_confirm` is kept for the [reading by a language model](README.md#the-reading-by-a-language-model), which is off. Accept any other value, and read it as `to_confirm` |
+| `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` is kept for the reading by a language model |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
-| `source_url` | `https://` address | The vendor's page the quote comes from |
-| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line |
+| `source_url` | `https://` address | The vendor's page the quote comes from: a release on GitHub, a section of a changelog there, or an advisory of Red Hat |
+| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be two passages of the same page, joined by ` […] `: the one that names the version, then the one that names the CVE |
 
 A version in `fixed` is made of digits and dots only (`^\d{1,9}(\.\d{1,9}){0,5}$`). Tag prefixes such as `v`, `release-` or `docker-v` are already removed. Pre-releases are never listed.
 
-`uncertain_from` is written the same way (`13.5`, `25`), and is always a newer branch than the last version of `fixed`. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
+`uncertain_from` is written the same way (`13.5`, `25`), and is always a newer branch than the last version of `fixed`. The branch may not be open yet: `4.23`, for a source that says nothing of the minor releases to come. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
 
 `quote` comes from outside. It can hold Markdown or HTML markup. Show it as plain text, escaped, and never interpret it.
 
@@ -163,7 +163,7 @@ The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as 
 
 ## What the feed guarantees
 
-- A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own notes for that release name the CVE.
+- A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own page for that release (its notes, its section of the changelog, its advisory) names the CVE.
 - The CVE record names the product, and does not contradict the entry.
 - No higher version of the same branch came out before a version listed in `fixed`, nor in a higher release line opened in the 30 days that followed, unless the CVE record settles it. This is what makes line 4 safe.
 - At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
