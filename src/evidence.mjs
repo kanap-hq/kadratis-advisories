@@ -71,7 +71,7 @@ export function isProduct(subject, { name, repository, cve_names: records = [], 
   return subject.split(/,\s*(?:and |or )?|\bor\b/).some((part) => ours.has(bareName(part, vendors)));
 }
 
-/** What is wrong with a release the model says fixes `cve`, or null. `releases`: the vendor's pages, by version. */
+/** What is wrong with a release the model says fixes `cve`, or null: a key of `PROBLEMS`. */
 export function problemInNotes({ version, subject, passage }, { cve, product, mentions, history }) {
   if (!history.versions.includes(version) || !history.stable.some((release) => release.version === version)) return 'version';
   const mention = mentions.find((each) => each.version === version);
@@ -105,10 +105,11 @@ export function problemInAdvisory({ version, subject, passage }, { product, page
   if (whole.length === 0) return 'quote';
 
   const named = subject ? text.lastIndexOf(subject, end - subject.length) : -1;
-  if (named < 0 || !isProduct(subject, product)) return 'product';
-  // The rest of the same line, or of the same cell.
-  const [start, stop] = [breaks.findLast((each) => each <= named) ?? 0, breaks.find((each) => each >= named + subject.length)];
-  if (CUT_SHORT[0].test(text.slice(start, named)) || CUT_SHORT[1].test(text.slice(named + subject.length, stop))) return 'product';
+  if (named < 0) return 'product';
+  // The name ends with its line, or its cell: what the model copied after it is the title of another column.
+  const [start, stop] = [breaks.findLast((each) => each <= named) ?? 0, breaks.find((each) => each > named) ?? text.length];
+  const called = text.slice(named, Math.min(named + subject.length, stop));
+  if (!isProduct(called, product) || CUT_SHORT[0].test(text.slice(start, named)) || CUT_SHORT[1].test(text.slice(named + called.length, stop))) return 'product';
   const between = ` ${nameKey(text.slice(named + subject.length, places.at(-1)))} `;
   if (others.some((other) => between.includes(` ${nameKey(other)} `))) return 'product';
 

@@ -48,6 +48,9 @@ test('an advisory: a name cut short is another product', () => {
   assert.equal(cut('Probe on Acme Secure AGW Software Release', 'Acme Secure AGW Software Release'), 'product');
   assert.equal(cut('Acme Gateway and Web Manager Release', 'Acme Gateway'), 'product');
   assert.equal(cut('Acme Gateway Cloud Release', 'Acme Gateway'), 'product');
+  // The title of the next column, copied with the name.
+  assert.equal(cut('Acme Gateway Release', 'Acme Gateway Release First Fixed Release'), null);
+  assert.equal(cut('Acme Agent Release', 'Acme Agent Release First Fixed Release'), 'product');
   // A title alone on its line, before a sentence.
   assert.equal(cut('Acme Gateway\nThe table lists the releases:', 'Acme Gateway'), null);
 });
