@@ -2,7 +2,8 @@
 // Whatever leaves a doubt is set aside with its reason. A missing entry misleads nobody; a wrong one does.
 
 import { blocksOf, isBounded, keepsOpen, leavesOpen, statusInBlock } from './cve.mjs';
-import { readMentions } from './notes.mjs';
+import { sourceOf } from './sources.mjs';
+import { PRE_RELEASE, versionOfTag } from './tags.mjs';
 import { verdict } from './verdict.mjs';
 import { branchIsNewer, branchOf, compareVersions, numbersOf } from './versions.mjs';
 
@@ -14,16 +15,6 @@ export const CUT_MARGIN_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
 /** The robot judges versions that exist: their branch is out by definition. */
 const ALREADY_OUT = { branchReleased: '2000-01-01', generatedAt: '2000-01-02T00:00:00Z' };
-const PRE_RELEASE = /[-._]?(?:rc|beta|alpha|preview|pre|dev|m)[-._]?\d*(?:\.\d+)*$/i;
-
-/** The stable version a tag names, as numbers and dots, or null. */
-export function versionOfTag(product, tag) {
-  const match = new RegExp(product.stable_tag).exec(tag);
-  return match ? match[1].replaceAll('_', '.') : null;
-}
-
-/** Whether a tag names a stable version, or a pre-release of one. */
-export const namesVersion = (product, tag) => (versionOfTag(product, tag) ?? versionOfTag(product, tag.replace(PRE_RELEASE, ''))) !== null;
 
 /**
  * The facts about a product's releases that every CVE is checked against. `tagDates`: tag → its date,
@@ -31,7 +22,8 @@ export const namesVersion = (product, tag) => (versionOfTag(product, tag) ?? ver
  * - `stable`: the stable releases, with their notes; `versions`: every stable version, in order;
  * - `dates`: version → when it was cut, its first pre-release included; null when a tag is undated;
  * - `opened`: branch → the earliest of those dates, or null when one is missing;
- * - `published`: stable version → when it came out.
+ * - `published`: stable version → when it came out;
+ * - `source`: how the product is read (`sources.mjs`).
  */
 export function historyOf(product, releases, tags, tagDates = new Map()) {
   const known = new Set(tags);
@@ -63,14 +55,14 @@ export function historyOf(product, releases, tags, tagDates = new Map()) {
   }
   for (const [version, at] of dates) earliest(opened, branch(version), at);
   const versions = [...new Set(tags.map((tag) => versionOfTag(product, tag)).filter(Boolean))].sort(compareVersions);
-  return { stable, dates, opened, published, versions, branch };
+  return { stable, dates, opened, published, versions, branch, source: sourceOf(product) };
 }
 
 /** CVE → the stable releases that name it: `[{ version, publishedAt, url, quote, doubt }]`. */
 export function mentionsOf(history) {
   const byCve = new Map();
   for (const release of history.stable) {
-    for (const { cve, quote, doubt } of readMentions(release.notes, release.version)) {
+    for (const { cve, quote, doubt } of history.source.mentions(release.notes, release.version)) {
       if (!byCve.has(cve)) byCve.set(cve, []);
       byCve.get(cve).push({ version: release.version, publishedAt: release.publishedAt, url: release.url, quote, doubt });
     }
@@ -107,7 +99,7 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
     product: productKey,
     fixed,
     status: 'confirmed',
-    method: 'release_notes',
+    method: history.source.method,
     source_url: source.url,
     quote: source.quote,
   };
@@ -121,18 +113,21 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
 
 /**
  * Whether a higher version of the same branch was cut before this fix: 2.19.0 in May, the fix in 2.18.3
- * in June. A reader would take 2.19.0 as fixed.
+ * in June. A reader would take 2.19.0 as fixed. A single line of releases, read in order, has no such case.
  */
-function overtaken({ version, publishedAt }, { dates, branch }) {
+function overtaken({ version, publishedAt }, { dates, branch, source }) {
+  if (source.oneLine) return false;
   return [...dates].some(([other, at]) => branch(other) === branch(version) && compareVersions(other, version) > 0
     && (at === null || at <= Date.parse(publishedAt)));
 }
 
 /**
  * Whether a higher line of the same branch opened so soon after this fix that it may lack it: the fix in
- * 2.18.3 on 1 June, a silent 2.19.0 on 11 June. A fix that opens its own line (24.24.0) has nothing beside it.
+ * 2.18.3 on 1 June, a silent 2.19.0 on 11 June. A fix that opens its own line (24.24.0) has nothing beside it,
+ * and a branch with a single line of releases hands every fix down to the next one.
  */
-function outrun({ version, publishedAt }, blocks, { dates, published, branch }) {
+function outrun({ version, publishedAt }, blocks, { dates, published, branch, source }) {
+  if (source.oneLine) return false;
   const line = (other) => other.split('.').slice(0, -1).join('.');
   if (numbersOf(version).at(-1) === 0) return false;
   const opened = new Map();

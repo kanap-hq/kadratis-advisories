@@ -29,7 +29,7 @@ export function blocksOf(record, product) {
   const keys = (names) => new Set((names ?? []).map(([vendor, name]) => `${nameKey(vendor)}|${nameKey(name)}`));
   const names = keys(product.cve_names);
   const otherNumbering = keys(product.other_numbering);
-  const repository = product.repository.toLowerCase();
+  const repository = product.repository?.toLowerCase();
   const containers = [record.containers?.cna, ...(record.containers?.adp ?? [])].filter(Boolean);
   // `updatedAt` is the date of the part that speaks: another party can touch the record much later.
   const blocks = containers.flatMap((container) => (container.affected ?? []).map((block) => ({ ...block, updatedAt: container.providerMetadata?.dateUpdated })));

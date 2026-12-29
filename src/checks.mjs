@@ -2,7 +2,9 @@
 
 import { keyOf, namesCve } from './feed.mjs';
 import { isLifted, LIFTED, REASONS } from './merge.mjs';
-import { historyOf, versionOfTag } from './entries.mjs';
+import { historyOf } from './entries.mjs';
+import { quotes, sourceOf } from './sources.mjs';
+import { versionOfTag } from './tags.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
 export const USUAL = { added: 150, removed: 40, share: 0.2 };
@@ -23,7 +25,7 @@ export function checkAgainstReleases(fixes, sources) {
     if (entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
     const quoted = stable.find((candidate) => candidate.url === entry.source_url);
     if (!quoted || !entry.fixed.includes(versionOfTag(product, quoted.tag))) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
-    if (!quoted.notes.includes(entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);
+    if (!quotes(quoted.notes, entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);
   }
 }
 
@@ -93,11 +95,10 @@ export function checkProducts(fixes, products) {
   for (const entry of fixes) {
     const product = Object.hasOwn(products, entry.product) ? products[entry.product] : null;
     if (!product) throw new Error(`${keyOf(entry)}: products.json does not list this product`);
-    if (entry.status !== 'confirmed' || entry.method !== 'release_notes') throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
-    const page = `https://github.com/${product.repository}/releases/tag/`;
-    if (!entry.source_url.toLowerCase().startsWith(page.toLowerCase())) throw new Error(`${keyOf(entry)}: the source is not in ${product.repository}`);
-    const version = versionOfTag(product, decodeURIComponent(entry.source_url.slice(page.length)));
-    if (!entry.fixed.includes(version)) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
+    const source = sourceOf(product);
+    if (entry.status !== 'confirmed' || entry.method !== source.method) throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
+    const problem = source.pageProblem(product, entry);
+    if (problem) throw new Error(`${keyOf(entry)}: the source is not ${problem}`);
   }
 }
 

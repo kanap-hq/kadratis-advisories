@@ -6,12 +6,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
 import { readRecord } from './src/cve.mjs';
-import { doubtInNotes, entryFor, historyOf, mentionsOf, namesVersion, whyLifted } from './src/entries.mjs';
+import { doubtInNotes, entryFor, historyOf, mentionsOf, whyLifted } from './src/entries.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
-import { readReleases, readTagDates, readTags, withRetries } from './src/github.mjs';
+import { withRetries } from './src/github.mjs';
 import { merge } from './src/merge.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
+import { sourceOf } from './src/sources.mjs';
 
 const folder = process.argv[2];
 const token = process.env.GITHUB_TOKEN;
@@ -36,11 +37,9 @@ const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
 
 const sources = new Map();
 await each(Object.entries(products), 4, async ([key, product]) => {
-  const [releases, tags] = [await readReleases(product.repository, token), await readTags(product.repository)];
+  const { releases, tags, tagDates } = await sourceOf(product).read(product, token);
   if (releases.length === 0 || tags.length === 0) throw new Error(`${key}: no release or no tag read`);
-  const announced = new Set(releases.map(({ tag }) => tag));
-  const alone = tags.filter((tag) => !announced.has(tag) && namesVersion(product, tag));
-  const history = historyOf(product, releases, tags, await readTagDates(product.repository, alone, token));
+  const history = historyOf(product, releases, tags, tagDates);
   sources.set(key, { product, releases, tags, history });
 });
 

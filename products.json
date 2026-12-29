@@ -1,4 +1,13 @@
 {
+  "amazon-corretto": {
+    "name": "Amazon Corretto",
+    "changelogs": { "repository": "corretto/corretto-{branch}", "ref": "develop", "file": "CHANGELOG.md" },
+    "stable_tag": "^(\\d+(?:\\.\\d+){3,4})$",
+    "branches": ["27", "26", "25", "24", "23", "22", "21", "20", "19", "18", "17", "11", "8"],
+    "cve_names": [["Amazon", "Corretto"]],
+    "other_numbering": [["Oracle Corporation", "Oracle Java SE"], ["Oracle Corporation", "Java SE JDK and JRE"], ["Oracle Corporation", "Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition"], ["Oracle Corporation", "Java"]],
+    "cpe_products": ["a:amazon:corretto"]
+  },
   "apache-activemq": {
     "name": "Apache ActiveMQ",
     "repository": "apache/activemq",

@@ -21,6 +21,7 @@ export const REASONS = {
   fixed_elsewhere: 'The notes place the fix in another release.',
   hidden_characters: 'The passage holds hidden characters.',
   link_to_another_cve: 'The passage links to another CVE than the one it names.',
+  outside_the_table: 'The changelog names the CVE outside its table of fixed CVEs.',
   no_fix_wording: 'The notes name the CVE without speaking of a fix.',
   named_twice_in_a_branch: 'Two releases of one branch announce the same fix.',
   higher_version_before_fix: 'A higher version of the same branch came out before the fix.',

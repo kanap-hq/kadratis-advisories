@@ -11,7 +11,8 @@ export const TEXT_LIMIT = 100 * 1024 * 1024;
 export const CVE_ID = /^CVE-\d{4}-\d{4,19}$/;
 export const PRODUCT_KEY = /^[a-z0-9][a-z0-9-]*$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-const RELEASE_PAGE = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/releases\/tag\/[A-Za-z0-9._%+/-]+$/;
+/** The pages the robot quotes: a release on GitHub, or a section of a changelog. */
+const PAGE = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:releases\/tag\/[A-Za-z0-9._%+/-]+|blob\/[a-z]+\/[A-Z]+\.md#[a-z0-9-]+)$/;
 const FIELDS = ['cve', 'product', 'fixed', 'uncertain_from', 'status', 'method', 'added_at', 'source_url', 'quote'];
 
 export const keyOf = (entry) => `${entry.product} ${entry.cve}`;
@@ -66,7 +67,7 @@ function problemOf(entry) {
   if (typeof entry.status !== 'string' || !/^[a-z_]{1,40}$/.test(entry.status)) return 'status';
   if (typeof entry.method !== 'string' || !/^[a-z_]{1,40}$/.test(entry.method)) return 'method';
   if (!isInstant(entry.added_at)) return 'added_at';
-  if (typeof entry.source_url !== 'string' || !RELEASE_PAGE.test(entry.source_url)) return 'source_url';
+  if (typeof entry.source_url !== 'string' || !PAGE.test(entry.source_url)) return 'source_url';
   if (typeof entry.quote !== 'string' || entry.quote.length > QUOTE_LIMIT) return 'quote';
   if (/[\u0000-\u0008\u000a-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069]/.test(entry.quote)) return 'quote, hidden characters';
   if (!namesCve(entry.quote, entry.cve)) return 'quote, without the CVE';
