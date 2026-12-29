@@ -257,6 +257,32 @@
     "cve_names": [["SUSE", "Rancher"]],
     "cpe_products": ["a:rancher:rancher", "a:suse:rancher"]
   },
+  "red-hat-openshift": {
+    "name": "Red Hat OpenShift Container Platform",
+    "errata": {
+      "packages": ["openshift4/ose-", "openshift5/ose-"],
+      "products": "^Red Hat OpenShift Container Platform\\b",
+      "title": "^(Red Hat Security Advisory: OpenShift Container Platform (\\d+\\.\\d+\\.\\d+)) (?:bug fix and security|security and extras|packages and security|security) update$",
+      "since": "2026-01-01"
+    },
+    "stable_tag": "^(\\d+\\.\\d+\\.\\d+)$",
+    "branches": ["5.0", "4.22", "4.21", "4.20", "4.19", "4.18", "4.17", "4.16", "4.15", "4.14", "4.13", "4.12"],
+    "cve_names": [],
+    "cpe_products": ["a:redhat:openshift"]
+  },
+  "redhat-satellite": {
+    "name": "Red Hat Satellite",
+    "errata": {
+      "packages": ["satellite"],
+      "products": "^Red Hat Satellite\\b",
+      "title": "^(Red Hat Security Advisory: Satellite (\\d+\\.\\d+\\.\\d+)) Async Update$",
+      "since": "2026-01-01"
+    },
+    "stable_tag": "^(\\d+\\.\\d+\\.\\d+)$",
+    "branches": ["6.19", "6.18", "6.17", "6.16"],
+    "cve_names": [],
+    "cpe_products": ["a:redhat:satellite"]
+  },
   "redis": {
     "name": "Redis",
     "repository": "redis/redis",

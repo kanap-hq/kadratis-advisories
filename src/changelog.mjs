@@ -4,12 +4,11 @@
 
 import { withRetries } from './github.mjs';
 import { doubtOf } from './notes.mjs';
+import { ELISION } from './quotes.mjs';
 import { compareVersions, numbersOf } from './versions.mjs';
 
 /** How many branches past the newest one listed are looked for: a new one must not wait for `products.json`. */
 const AHEAD = 3;
-/** Between two passages of one page, when the version and the CVE do not stand on the same line. */
-export const ELISION = ' […] ';
 
 /** `## Corretto version: 21.0.13.0.10`. In 2019 and 2020: `## July 2020 critical patch update: Corretto version 11.0.8.10.1`. */
 const HEADING = /^#{1,3} (?:[A-Z][a-z]+ 20\d{2} critical patch update: )?(?:Corretto version:? )?(\d{1,9}(?:\.\d{1,9}){3,4})(?:: Amazon Corretto \d+)?[ \t]*$/;
@@ -134,16 +133,6 @@ export function readCveTable(notes, version) {
     for (const other of new Set(line.match(CVE) ?? [])) add(other, written[index].trim(), 'outside_the_table');
   });
   return [...mentions.values()];
-}
-
-/** Whether `quote` is in `notes` word for word: each of its passages, in the order of the page. */
-export function quotes(notes, quote) {
-  let from = 0;
-  return quote.split(ELISION).every((passage) => {
-    const at = passage ? notes.indexOf(passage, from) : -1;
-    from = at + passage.length;
-    return at >= 0;
-  });
 }
 
 /** What is wrong with the description of the changelogs in `products.json`, or null. */

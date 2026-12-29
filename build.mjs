@@ -37,10 +37,10 @@ const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
 
 const sources = new Map();
 await each(Object.entries(products), 4, async ([key, product]) => {
-  const { releases, tags, tagDates } = await sourceOf(product).read(product, token);
+  const { releases, tags, tagDates, aside = new Map() } = await sourceOf(product).read(product, token);
   if (releases.length === 0 || tags.length === 0) throw new Error(`${key}: no release or no tag read`);
   const history = historyOf(product, releases, tags, tagDates);
-  sources.set(key, { product, releases, tags, history });
+  sources.set(key, { product, releases, tags, history, aside });
 });
 
 const candidates = [];
@@ -67,6 +67,14 @@ for (const candidate of candidates) {
     const item = { cve: candidate.cve, product: candidate.productKey, reason, named_in: candidate.mentions.map((mention) => mention.version) };
     reasons.set(keyOf(item), reason);
     setAside.push(item);
+  }
+}
+
+// The source itself can leave a CVE in doubt, before any release is read.
+for (const [key, { aside }] of sources) {
+  for (const [cve, reason] of aside) {
+    reasons.set(keyOf({ product: key, cve }), reason);
+    setAside.push({ cve, product: key, reason, named_in: [] });
   }
 }
 

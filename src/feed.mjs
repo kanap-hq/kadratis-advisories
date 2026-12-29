@@ -11,8 +11,8 @@ export const TEXT_LIMIT = 100 * 1024 * 1024;
 export const CVE_ID = /^CVE-\d{4}-\d{4,19}$/;
 export const PRODUCT_KEY = /^[a-z0-9][a-z0-9-]*$/;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
-/** The pages the robot quotes: a release on GitHub, or a section of a changelog. */
-const PAGE = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:releases\/tag\/[A-Za-z0-9._%+/-]+|blob\/[a-z]+\/[A-Z]+\.md#[a-z0-9-]+)$/;
+/** The pages the robot quotes: a release on GitHub, a section of a changelog there, or an advisory of Red Hat. */
+const PAGE = /^https:\/\/(?:github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/(?:releases\/tag\/[A-Za-z0-9._%+/-]+|blob\/[a-z]+\/[A-Z]+\.md#[a-z0-9-]+)|access\.redhat\.com\/errata\/RHSA-\d{4}:\d{3,7})$/;
 const FIELDS = ['cve', 'product', 'fixed', 'uncertain_from', 'status', 'method', 'added_at', 'source_url', 'quote'];
 
 export const keyOf = (entry) => `${entry.product} ${entry.cve}`;

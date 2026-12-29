@@ -62,9 +62,12 @@ export function historyOf(product, releases, tags, tagDates = new Map()) {
 export function mentionsOf(history) {
   const byCve = new Map();
   for (const release of history.stable) {
-    for (const { cve, quote, doubt } of history.source.mentions(release.notes, release.version)) {
+    for (const { cve, quote, doubt } of history.source.mentions(release.notes, release.version, release)) {
       if (!byCve.has(cve)) byCve.set(cve, []);
-      byCve.get(cve).push({ version: release.version, publishedAt: release.publishedAt, url: release.url, quote, doubt });
+      // Two pages can announce one release: its images, and its packages.
+      const other = byCve.get(cve).find((mention) => mention.version === release.version);
+      if (other) other.doubt ??= doubt;
+      else byCve.get(cve).push({ version: release.version, publishedAt: release.publishedAt, url: release.url, quote, doubt });
     }
   }
   return byCve;
@@ -85,8 +88,11 @@ export function entryFor({ cve, productKey, product, mentions, history, record }
   if (doubt) return { reason: doubt };
   if (!record) return { reason: 'record_not_published' };
   if (record.cveMetadata?.state !== 'PUBLISHED') return { reason: 'record_rejected' };
-  const blocks = blocksOf(record, product);
-  if (blocks.length === 0) return { reason: 'record_names_another_product' };
+  const named = blocksOf(record, product);
+  if (named.length === 0) return { reason: 'record_names_another_product' };
+  const { heldOpen } = history.source;
+  if (heldOpen?.(named, mentions.map(({ publishedAt }) => publishedAt).sort().at(-1))) return { reason: 'component_still_affected' };
+  const blocks = heldOpen ? named.map(() => ({ versions: [] })) : named;
 
   const ordered = [...mentions].sort((a, b) => compareVersions(a.version, b.version));
   if (ordered.some((mention) => overtaken(mention, history))) return { reason: 'higher_version_before_fix' };
@@ -170,6 +176,7 @@ function contradiction(entry, blocks, history) {
  * the fix, and when the record does not say otherwise. `from`: the oldest newer branch that leaves a doubt, or null. `cleared`: those the record settles.
  */
 function uncertainFrom(last, blocks, history) {
+  if (history.source.nextBranch) return { from: history.source.nextBranch(last.version), cleared: [] };
   const fixedAt = Date.parse(last.publishedAt);
   const [doubtful, cleared] = [[], []];
   for (const [branch, openedAt] of history.opened) {

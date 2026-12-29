@@ -1,18 +1,22 @@
 // Where each product's fixes are read, and how. `products.json` says it by the field it gives:
-// `repository` for the releases of one GitHub repository, `changelogs` for one changelog per branch.
+// `repository` for the releases of one GitHub repository, `changelogs` for one changelog per branch,
+// `errata` for the advisories of Red Hat.
 
-import { changelogProblem, quotes, readChangelogs, readCveTable, sectionPage } from './changelog.mjs';
+import { changelogProblem, readChangelogs, readCveTable, sectionPage } from './changelog.mjs';
+import { errataProblem, heldOpen, nextBranch, readAdvisory, readErrata } from './errata.mjs';
 import { readReleases, readTagDates, readTags } from './github.mjs';
 import { readMentions } from './notes.mjs';
 import { namesVersion, versionOfTag } from './tags.mjs';
 
-export { quotes };
-
 /**
  * - `method`: the text of the feed's field;
- * - `read(product, token)`: `{ releases, tags, tagDates }`, the facts `historyOf` starts from;
- * - `mentions(notes, version)`: the CVEs a release names, `[{ cve, quote, doubt }]`;
+ * - `read(product, token)`: `{ releases, tags, tagDates }`, the facts `historyOf` starts from, and `aside`,
+ *   CVE → why the source itself leaves it in doubt;
+ * - `mentions(notes, version, release)`: the CVEs a release names, `[{ cve, quote, doubt }]`;
  * - `oneLine`: whether each branch has a single line of releases;
+ * - `nextBranch(version)`: for a source that does not say when a branch opened, the first one it cannot speak of;
+ * - `heldOpen(blocks, lastFixAt)`: for a source whose CVE records give builds of packages, that no version compares
+ *   with: whether they still hold a part of the product affected. Without it, the versions are compared;
  * - `pageProblem(product, entry)`: what the source of an entry should be and is not, or null, without the network;
  * - `problem(product)`: what is wrong with its description in `products.json`, or null.
  */
@@ -43,4 +47,19 @@ const CHANGELOGS = {
   problem: changelogProblem,
 };
 
-export const sourceOf = (product) => (product.changelogs ? CHANGELOGS : RELEASES);
+const ERRATA = {
+  method: 'security_advisory',
+  oneLine: false,
+  heldOpen,
+  nextBranch,
+  mentions: readAdvisory,
+  read: (product) => readErrata(product),
+  // The number of an advisory says nothing of its version: `checkAgainstReleases` compares the two, with the network.
+  pageProblem: (product, { source_url: url }) => (/^https:\/\/access\.redhat\.com\/errata\/RHSA-\d{4}:\d{3,7}$/.test(url) ? null : 'an advisory of Red Hat'),
+  problem: errataProblem,
+};
+
+export function sourceOf(product) {
+  if (product.changelogs) return CHANGELOGS;
+  return product.errata ? ERRATA : RELEASES;
+}

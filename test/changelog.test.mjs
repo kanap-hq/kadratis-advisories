@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ELISION, readChangelogs, readCveTable, sectionPage, sectionsOf } from '../src/changelog.mjs';
+import { readChangelogs, readCveTable, sectionPage, sectionsOf } from '../src/changelog.mjs';
 import { checkAgainstReleases, checkProducts } from '../src/checks.mjs';
 import { entryFor, historyOf, mentionsOf } from '../src/entries.mjs';
 import { parse, serialize } from '../src/feed.mjs';
 import { readProducts } from '../src/products.mjs';
-import { quotes } from '../src/sources.mjs';
+import { ELISION, quotes } from '../src/quotes.mjs';
 
 const corretto = readProducts()['amazon-corretto'];
 const CVE = 'CVE-2026-1000';

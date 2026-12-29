@@ -3,7 +3,8 @@
 import { keyOf, namesCve } from './feed.mjs';
 import { isLifted, LIFTED, REASONS } from './merge.mjs';
 import { historyOf } from './entries.mjs';
-import { quotes, sourceOf } from './sources.mjs';
+import { quotes } from './quotes.mjs';
+import { sourceOf } from './sources.mjs';
 import { versionOfTag } from './tags.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
@@ -17,12 +18,13 @@ export function checkAgainstReleases(fixes, sources) {
     const known = new Set(tags);
     const stable = releases.filter((release) => !release.prerelease && known.has(release.tag));
     for (const version of entry.fixed) {
-      const release = stable.find((candidate) => versionOfTag(product, candidate.tag) === version);
-      if (!release) throw new Error(`${keyOf(entry)}: ${version} is not a release of the vendor`);
-      if (!namesCve(release.notes, entry.cve)) throw new Error(`${keyOf(entry)}: the notes of ${version} do not name the CVE`);
+      const pages = stable.filter((candidate) => versionOfTag(product, candidate.tag) === version);
+      if (pages.length === 0) throw new Error(`${keyOf(entry)}: ${version} is not a release of the vendor`);
+      if (!pages.some(({ notes }) => namesCve(notes, entry.cve))) throw new Error(`${keyOf(entry)}: the notes of ${version} do not name the CVE`);
     }
-    // The doubt bears on a branch the vendor opened, cut as the catalog cuts it.
-    if (entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
+    // The doubt bears on a branch the vendor opened, cut as the catalog cuts it, or on the one after the last fix.
+    const next = sourceOf(product).nextBranch?.(entry.fixed.at(-1));
+    if (next ? entry.uncertain_from !== next : entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
     const quoted = stable.find((candidate) => candidate.url === entry.source_url);
     if (!quoted || !entry.fixed.includes(versionOfTag(product, quoted.tag))) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
     if (!quotes(quoted.notes, entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);
