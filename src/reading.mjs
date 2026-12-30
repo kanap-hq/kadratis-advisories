@@ -13,7 +13,7 @@ import { whyOf } from './failing.mjs';
 import { CVE_ID, keyOf, PRODUCT_KEY, READING } from './feed.mjs';
 import { each, withRetries } from './github.mjs';
 import { QUOTE_LIMIT } from './notes.mjs';
-import { ELISION } from './quotes.mjs';
+import { ELISION, quotes } from './quotes.mjs';
 import { branchAfter, compareVersions, isComparable } from './versions.mjs';
 
 /** Part of the fingerprint: another wording of the question asks everything again. */
@@ -230,7 +230,8 @@ export function entryFromPage(answer, { cve, productKey, product, page, affected
   const { fixed, left, rows, problem } = versionsKept(answer, { cve, product, sections: page.sections, affected, others });
   if (problem) return { problem };
   const quote = quoteOf(cve, rows);
-  if (!quote) return { problem: 'quote' };
+  // Two passages that overlap are both on the page, and their quote is not.
+  if (!quote || !quotes(quotable(page), quote)) return { problem: 'quote' };
   const entry = { cve, product: productKey, fixed, status: 'confirmed', method: READING, source_url: page.url, quote };
   // Cisco does not say when a branch opened, nor whether the next one has the fix.
   return { entry: isComparable(entry) ? { ...entry, uncertain_from: branchAfter(fixed.at(-1)) } : entry, left };

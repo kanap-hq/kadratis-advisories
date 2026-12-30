@@ -37,15 +37,46 @@ const LAST_AFFECTED = [/(?:\bthrough|\bup to(?: and including)?|<=|≤)\s*$/i, /
 
 export const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 
-/** The page on one line, and where its lines and its cells ended: a new line, or more than one space. */
+/**
+ * The page on one line, and where its lines and its cells ended: a new line, or more than one space. `rows`: the
+ * same, table row by table row, cell by cell. Four spaces or more end a row, and a new line stays in its cell.
+ */
 function layoutOf(page) {
-  const breaks = [];
+  const [breaks, rows] = [[], [[]]];
   let text = '';
-  for (const cell of page.trim().split(/\s*[\r\n]\s*|\s{2,}/)) {
+  for (const [i, piece] of page.trim().split(/(\s*[\r\n]\s*|\s{2,})/).entries()) {
+    if (i % 2 === 1) {
+      if (/[^\S\r\n]{4,}/.test(piece)) rows.push([]);
+      else if (/[\r\n]/.test(piece)) continue;
+      rows.at(-1).push(null);
+      continue;
+    }
     if (text) breaks.push(text.length);
-    text += `${text ? ' ' : ''}${oneLine(cell)}`;
+    const from = text.length + (text ? 1 : 0);
+    text += `${text ? ' ' : ''}${oneLine(piece)}`;
+    const row = rows.at(-1);
+    if (row.length === 0) row.push(null);
+    row[row.length - 1] ??= { from, text: '' };
+    row.at(-1).text = text.slice(row.at(-1).from);
   }
-  return { text, breaks };
+  return { text, breaks, rows };
+}
+
+/** The title of a column of versions that do not hold the fix, `Affected Hot Fix Release`, and that of any column of versions. */
+const AFFECTED_TITLE = /^(?:affected|vulnerable)\b(?!.*\bproducts?\b)/i;
+const isTitle = ({ text }) => (/^(?:first )?fixed\b/i.test(text) || AFFECTED_TITLE.test(text)) && !/\d/.test(text.replace(/CVE-\d{4}-\d+/g, ''));
+
+/**
+ * Whether the version at `place` can stand in a column of affected versions. They are next to the fixed ones, and
+ * written alike: only the title of the column tells them apart. Under such a title, a row that does not have the
+ * same columns proves nothing, and counts as if it did.
+ */
+function isInAffectedColumn(rows, place) {
+  const at = rows.findLastIndex(([first]) => first?.from <= place);
+  const titles = rows.slice(0, at + 1).findLast((row) => row.some((cell) => cell.from <= place && isTitle(cell))) ?? [];
+  const isAffected = titles.map((cell) => cell.from <= place && isTitle(cell) && AFFECTED_TITLE.test(cell.text));
+  if (!isAffected.includes(true)) return false;
+  return titles === rows[at] || titles.length !== rows[at].length || isAffected[rows[at].findLastIndex(({ from }) => from <= place)];
 }
 
 /** What a page adds after a name, in the title of a table: `Acme Gateway Software Release`. */
@@ -124,7 +155,7 @@ export function readInAdvisory({ version, subject, passage }, { cve, product, se
   const layouts = sections.map(layoutOf);
   const section = passage ? layouts.findIndex(({ text }) => text.includes(passage)) : -1;
   if (section < 0 || Math.max(passage.length, subject.length) > WORDS_LIMIT) return { problem: 'quote' };
-  const { text, breaks } = layouts[section];
+  const { text, breaks, rows } = layouts[section];
   const at = text.indexOf(passage);
   // Twice on the page: nothing says which of the two the model read.
   if (text.includes(passage, at + 1) || layouts.some((other, i) => i > section && other.text.includes(passage))) return { problem: 'quote' };
@@ -155,7 +186,7 @@ export function readInAdvisory({ version, subject, passage }, { cve, product, se
   const [aside = ''] = /^\s*\([^)]*\)/.exec(text.slice(end)) ?? [];
   const affectedHere = around.some(([before, after]) => LAST_AFFECTED[0].test(before) || LAST_AFFECTED[1].test(after));
   if (!isVersion(version)) return { problem: 'numbering' };
-  if (affected.some((other) => nameKey(other) === nameKey(version))) return { problem: 'version' };
+  if (affected.some((other) => nameKey(other) === nameKey(version)) || whole.some((place) => isInAffectedColumn(rows, place))) return { problem: 'version' };
   if (affectedHere || doubtOf(passage) || NOT_OUT.test(passage + aside)) return { problem: 'wording' };
   const said = new Set(affected.flatMap((other) => readingsOf(version, other)));
   if (said.has('fixed')) return { problem: 'overtaken' };

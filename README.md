@@ -155,10 +155,11 @@ One page of Cisco can give the versions of several products, and of several CVEs
 2. **The product** is named right before the passage, by one of its whole names, and no other product is named in between.
 3. **The CVE**: where a part of the page gives each CVE its own versions, the row stands under the number of this one, or in its column.
 4. **The words**: a hot fix, a version announced for later, the last affected version, a partial fix discard the whole answer.
-5. **The version** has just come out, and is in no list. So it is compared with the versions that Cisco holds as affected, on the page and in the CVE record, exactly as a reader of the feed would do. At least one of them must read `affected`, and none can read `fixed`. This also says whether the vendor's own numbering (`15SU5`) can be published: the version of an engine, or a number out of the usual order, does not pass. Such a version is left out alone, and a reader answers "to confirm" there. So is one with a footnote.
-6. **The lost characters.** Cisco's files lose every character outside ASCII: quotation marks and dashes, but `≤` or `†` would be lost as well, and nothing tells them apart any more. A version with one of them in its cell, or in its quote, is left out alone too.
+5. **The column.** Some tables give affected versions next to the fixed ones: `Affected Hot Fix Release`, then `First Fixed Release`. A version under the first title discards the whole answer. So does a row that does not have the columns of its titles.
+6. **The version** has just come out, and is in no list. So it is compared with the versions that Cisco holds as affected, on the page and in the CVE record, exactly as a reader of the feed would do. At least one of them must read `affected`, and none can read `fixed`. This also says whether the vendor's own numbering (`15SU5`) can be published: the version of an engine, or a number out of the usual order, does not pass. Such a version is left out alone, and a reader answers "to confirm" there. So is one with a footnote.
+7. **The lost characters.** Cisco's files lose every character outside ASCII: quotation marks and dashes, but `≤` or `†` would be lost as well, and nothing tells them apart any more. A version with one of them in its cell, or in its quote, is left out alone too.
 
-The last look, before publication, does the comparison of point 5 again on the whole entry, whatever the branches of the reader.
+The last look, before publication, does the comparison of point 6 again on the whole entry, whatever the branches of the reader.
 
 The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released, or that its page does not give.
 

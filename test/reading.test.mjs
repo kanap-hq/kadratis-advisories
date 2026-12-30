@@ -331,7 +331,7 @@ test('the traps of the advisories: some pass every check, and only a model that 
     const sentences = text.split(/\n|(?<=\.) (?=[A-Z])/).flatMap((sentence) => (sentence.match(/4\.\d\.\d+/g) ?? []).map((version) => [sentence, version]));
     return [...text.matchAll(/(?:4\.\d {2})?(4\.\d\.\d+)/g), ...sentences].some(([passage, version]) => scoreOf(one, answerIn(said('fixed', [points(version, passage.trim().replace(/ +/g, ' '), 'Acme Gateway Software')]))).outcome === 'wrong');
   });
-  assert.deepEqual(misled.map(({ trap }) => trap), ['an engine with its own versions', 'a page that contradicts its table', 'a column of affected hot fixes', 'a first fix that was not whole', 'a release that was taken back']);
+  assert.deepEqual(misled.map(({ trap }) => trap), ['an engine with its own versions', 'a page that contradicts its table', 'a first fix that was not whole', 'a release that was taken back']);
   assert.ok(traps.every((one) => scoreOf(one, answerIn(said('unclear'))).outcome === (one.gives.length ? 'silent' : 'right')));
   assert.ok(traps.every((one) => scoreOf(one, null).outcome !== 'wrong' && questionOn(one)));
 

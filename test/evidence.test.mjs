@@ -151,6 +151,35 @@ test('an advisory: one column for each vulnerability', () => {
   assert.equal(problem('9.24.11', '9.24 9.24.11', AGW, { sections: [`${AGW}  9.24  9.24.11`, `${AGW}  9.24  9.24.11`] }), 'quote');
 });
 
+test('an advisory: a column of affected versions, next to that of the fixed ones', () => {
+  const titles = `${AGW} Release  Affected Hot Fix Release  First Fixed Release`;
+  const rows = ['9.18 and earlier  N/A  Not vulnerable.', '9.20  9.20.4.235  9.20.4.49', '9.24  9.24.10.155\r\n9.24.10.221  9.24.10.26'];
+  const table = (list = rows, head = titles) => ({ sections: [`Fixed Releases\r\n        ${[head, ...list].join('      ')}\r\nUpgrade to these releases.`] });
+  const at = (version, passage, over = table()) => problem(version, passage, AGW, over);
+  assert.deepEqual([at('9.20.4.49', '9.20 9.20.4.235 9.20.4.49'), at('9.24.10.26', '9.24 9.24.10.155 9.24.10.221 9.24.10.26')], [null, null]);
+  // The same words, copied as they are, for a version that the title of its column calls affected.
+  assert.equal(at('9.20.4.235', '9.20 9.20.4.235 9.20.4.49'), 'version');
+  for (const version of ['9.24.10.155', '9.24.10.221']) assert.equal(at(version, '9.24 9.24.10.155 9.24.10.221 9.24.10.26'), 'version');
+  assert.equal(at('9.24.10.221', '9.24.10.221 9.24.10.26 Upgrade to these releases.'), 'version');
+  // Rows without a number, or that send elsewhere, are not titles. Titles that name a CVE still are.
+  assert.equal(at('9.20.4.235', '9.20 9.20.4.235 9.20.4.49', table(['Earlier  N/A  Migrate to a fixed release.', ...rows])), 'version');
+  assert.equal(at('9.20.4.235', '9.20 9.20.4.235 9.20.4.49', table(rows, `${titles} for ${CVE}`)), 'version');
+  // A row without the columns of its titles proves nothing, nor does a table whose rows are lost.
+  assert.equal(at('9.20.4.49', '9.20 9.20.4.49', table(['9.20  9.20.4.49'])), 'version');
+  assert.equal(at('9.20.4.49', '9.20 9.20.4.49', { sections: [`${titles}  9.20  9.20.4.49`] }), 'version');
+  // The next table has its own titles.
+  const next = table([...rows, `${AGW} Release  First Fixed Release`, '10.1  10.1.4']);
+  assert.equal(at('10.1.4', '10.1 10.1.4', { ...next, affected: ['10.1.2'] }), null);
+});
+
+test('an advisory: two passages that overlap make no quote, and the pass goes on', () => {
+  const sections = [`${AGW} Release  First Fixed Release    9.20  9.20.4.54    9.24  9.24.11`];
+  const one = { ...page, productKey: 'acme-gateway', page: { url: 'https://acme.test/1', cves: [CVE], sections } };
+  const answer = (...rows) => ({ verdict: 'fixed', releases: rows.map(([version, passage]) => ({ version, subject: AGW, passage })) });
+  assert.deepEqual(entryFromPage(answer(['9.20.4.54', '9.20 9.20.4.54 9.24'], ['9.24.11', '9.24 9.24.11']), one), { problem: 'quote' });
+  assert.deepEqual(entryFromPage(answer(['9.20.4.54', '9.20 9.20.4.54'], ['9.24.11', '9.24 9.24.11']), one).entry.fixed, ['9.20.4.54', '9.24.11']);
+});
+
 test('an advisory: a text that is not a version never gets there', () => {
   const read = (version) => problem(version, `15 ${version}`, AGW, { sections: [`${AGW} 15 ${version}: see there`] });
   assert.equal(read('Patch'), 'numbering');
