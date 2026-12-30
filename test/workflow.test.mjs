@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { readProducts } from '../src/products.mjs';
@@ -17,7 +18,7 @@ test('no expression reaches a shell: values go through the environment', () => {
     const lines = text.split('\n');
     lines.forEach((line, index) => {
       if (!line.includes('${{')) return;
-      assert.match(line, /^\s+[A-Z_]+: \$\{\{ [^}]+ \}\}$/, `${name}, line ${index + 1}`);
+      assert.match(line, /^\s+(?:[A-Z_]+|due|ref): \$\{\{ [^}]+ \}\}$/, `${name}, line ${index + 1}`);
     });
     assert.doesNotMatch(text, /pull_request_target|workflow_run/);
   }
@@ -28,7 +29,7 @@ test('each key is seen by one step: the one of the model that reads, and the one
   assert.deepEqual(text.match(/secrets\.\w+/g).sort(), ['secrets.ANTHROPIC_API_KEY', 'secrets.FEED_SIGNING_KEY']);
   const [build, publish] = workflows['feed.yml'].split('\n  publish:\n');
   assert.doesNotMatch(build, /FEED_SIGNING_KEY|contents: write|environment:/);
-  assert.match(build, /- run: node build\.mjs out\n\s+env:\n(?:\s+(?:#.*|GITHUB_TOKEN: .*)\n)*\s+ANTHROPIC_API_KEY: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}\n/);
+  assert.match(build, /\n        run: node build\.mjs out\n\s+env:\n(?:\s+(?:#.*|GITHUB_TOKEN: .*)\n)*\s+ANTHROPIC_API_KEY: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}\n/);
   assert.match(publish, /environment: publish/);
   // The answers already paid for are kept with the feed.
   assert.match(publish, /git add .*feed\/readings\.json/);
@@ -44,4 +45,14 @@ test('products.json is valid, and every tag pattern reads one version', () => {
   const products = readProducts();
   for (const [key, [tag, version]] of Object.entries(tags)) assert.equal(new RegExp(products[key].stable_tag).exec(tag)[1], version);
   for (const other of ['v13.0.1+security-01', 'v13.2.9-rc1', 'nightly', 'api/v13.2.9', 'v13.2.9\n']) assert.equal(new RegExp(products.grafana.stable_tag).exec(other), null, other);
+});
+
+test('a pass is due once the feed is old enough, and always when asked by hand', () => {
+  const written = (hours) => execFileSync(process.execPath, ['due.mjs', String(hours)], { cwd: new URL('../', import.meta.url), encoding: 'utf8' });
+  assert.match(written(0.001), /a pass is due/);
+  assert.match(written(1_000_000), /nothing to do yet/);
+  const feed = workflows['feed.yml'];
+  // Nothing is read, paid for or published before the question is asked.
+  assert.ok(feed.indexOf('node due.mjs') < feed.indexOf('node build.mjs'));
+  assert.match(feed, /if: github\.ref == 'refs\/heads\/main' && needs\.build\.outputs\.due == 'true'/);
 });
