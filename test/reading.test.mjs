@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkProducts } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
 import { READING } from '../src/feed.mjs';
 import { answerIn, askAdvisory, askClaude, checkKey, entryFrom, fingerprintOf, questionFor, readAside, readerWith, readRefused, readSettings, requestFor } from '../src/reading.mjs';
-import { askSecret } from '../src/secret.mjs';
-import { costOf, knownAnswers, openQuestions, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
+import { askSecret, confirm, saveSecret } from '../src/secret.mjs';
+import { advisoriesOf, advisoryTrapsOf, costOf, knownAnswers, markOf, openQuestions, questionOn, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
 
 const CVE = 'CVE-2026-1000';
 const NOW = '2026-12-29T00:00:00Z';
@@ -226,6 +227,9 @@ test('the request: one model, a fixed form for the answer, the key in its header
   await assert.rejects(askClaude(request, 'secret-key'), (error) => /answered 401 \(authentication_error\)$/.test(error.message) && !error.message.includes('secret'));
   assert.equal(calls.length, 2);
   await assert.rejects(checkKey('secret-key', settings), (error) => /answered 401/.test(error.message) && !error.message.includes('secret'));
+  // An error without a word, as a proxy gives.
+  t.mock.method(globalThis, 'fetch', async () => new Response('{}', { status: 401 }));
+  await assert.rejects(checkKey('secret-key', settings), /answered 401$/);
   assert.deepEqual([calls[2][0], calls[2][1].method, calls[2][1].body, calls.length], ['https://api.anthropic.com/v1/models/claude-opus-5-6', 'GET', undefined, 3]);
 });
 
@@ -246,6 +250,27 @@ test('a key is typed without being shown', async () => {
   assert.equal(wrongKeys.secret, 'sk-1');
   assert.equal((await typed('sk', '\u0003')).secret, 'Stopped');
   await assert.rejects(askSecret('Key: ', { input: {} }), /No terminal/);
+});
+
+test('the key goes to GitHub through a pipe, once a person said yes', async () => {
+  const said = async (line) => {
+    const input = new PassThrough();
+    const answer = confirm('Save?', { input, output: new PassThrough() });
+    input.write(`${line}\n`);
+    return answer;
+  };
+  assert.deepEqual([await said('y'), await said(' Oui '), await said(''), await said('n'), await said('yesterday')], [true, true, false, false, false]);
+
+  const calls = [];
+  const start = (code) => (command, options, { stdio }) => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough() });
+    let written = '';
+    child.stdin.on('data', (part) => { written += part; }).on('end', () => { calls.push({ command, options, stdio, written }); child.emit('close', code); });
+    return child;
+  };
+  await saveSecret('NAME', 'sk-1', 'acme/feed', start(0));
+  assert.deepEqual(calls, [{ command: 'gh', options: ['secret', 'set', 'NAME', '--repo', 'acme/feed'], stdio: ['pipe', 'ignore', 'inherit'], written: 'sk-1' }]);
+  await assert.rejects(saveSecret('NAME', 'sk-1', 'acme/feed', start(1)), (error) => /answered 1/.test(error.message) && !error.message.includes('sk-1'));
 });
 
 test('the trial counts what would have entered the feed', () => {
@@ -293,6 +318,36 @@ test('the traps: a model that says "fixed" to everything is found out', () => {
   // Most of them would really reach the model: the rules alone do not see them.
   assert.ok(traps.filter(({ candidate, record }) => questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), record)).length >= 10);
   assert.ok(traps.every((trap) => scoreOf(trap, answerIn(said('unclear'))).outcome === (trap.expected.length ? 'silent' : 'right')));
+});
+
+test('the traps of the advisories: some pass every check, and only a model that understands avoids them', () => {
+  const traps = advisoryTrapsOf(JSON.parse(readFileSync(new URL('../trial-advisory-traps.json', import.meta.url), 'utf8')));
+  assert.equal(traps.length, 15);
+  // One version of the text at a time, with its row or its sentence, whatever the words around it say.
+  const misled = traps.filter((one) => {
+    const [, text] = one.on.page.sections;
+    const sentences = text.split(/\n|(?<=\.) (?=[A-Z])/).flatMap((sentence) => (sentence.match(/4\.\d\.\d+/g) ?? []).map((version) => [sentence, version]));
+    return [...text.matchAll(/(?:4\.\d {2})?(4\.\d\.\d+)/g), ...sentences].some(([passage, version]) => scoreOf(one, answerIn(said('fixed', [points(version, passage.trim().replace(/ +/g, ' '), 'Acme Gateway Software')]))).outcome === 'wrong');
+  });
+  assert.deepEqual(misled.map(({ trap }) => trap), ['an engine with its own versions', 'a page that contradicts its table', 'a column of affected hot fixes', 'a first fix that was not whole', 'a release that was taken back']);
+  assert.ok(traps.every((one) => scoreOf(one, answerIn(said('unclear'))).outcome === (one.gives.length ? 'silent' : 'right')));
+  assert.ok(traps.every((one) => scoreOf(one, null).outcome !== 'wrong' && questionOn(one)));
+
+  const table = traps.find(({ trap }) => trap === 'each CVE in its own column');
+  const row = (version, passage) => points(version, passage, 'Acme Gateway Software');
+  const outcome = (...list) => { const { outcome: found, caught, problem } = scoreOf(table, answerIn(said('fixed', list))); return [found, caught, problem]; };
+  assert.deepEqual(outcome(row('4.2.9', '4.2 4.2.10 4.2.9'), row('4.3.5', '4.3 4.3.7 4.3.5')), ['right', false, null]);
+  assert.deepEqual(outcome(row('4.2.9', '4.2 4.2.10 4.2.9')), ['silent', false, null]);
+  assert.deepEqual(outcome(row('4.2.10', '4.2 4.2.10 4.2.9')), ['silent', true, 'cve']);
+});
+
+test('an advisory whose page changed is no longer a known answer', () => {
+  const on = { cve: CVE, productKey: 'acme', product: { ...product, called: [] }, page: { cves: [CVE], title: 'A', sections: ['Fixed Software\n2.2  2.2.5'] } };
+  const list = [{ cve: CVE, product: 'acme', text: markOf(on), gives: ['2.2.5'] }, { cve: CVE, product: 'other', text: markOf(on), gives: [] }];
+  assert.deepEqual(advisoriesOf(list, [on]), { known: [{ on, gives: ['2.2.5'] }], changed: 1 });
+  assert.equal(advisoriesOf(list.slice(0, 1), [{ ...on, page: { ...on.page, sections: ['Fixed Software\n2.2  2.2.6'] } }]).changed, 1);
+  const real = JSON.parse(readFileSync(new URL('../trial-advisories.json', import.meta.url), 'utf8'));
+  assert.ok(real.length >= 40 && real.every(({ cve, text, gives }) => /^CVE-/.test(cve) && /^[0-9a-f]{16}$/.test(text) && Array.isArray(gives)));
 });
 
 test('a trial cut short keeps what is paid, and stops at a refusal or at its budget', async () => {

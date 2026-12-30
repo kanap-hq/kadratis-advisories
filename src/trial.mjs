@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { blocksOf, isBounded, statusInBlock } from './cve.mjs';
 import { doubtInNotes, entryFor, historyOf, mentionsOf } from './entries.mjs';
 import { READABLE } from './evidence.mjs';
-import { answerIn, ask, entryFrom, fingerprintOf, questionFor, requestFor } from './reading.mjs';
+import { answerIn, ask, askAdvisory, entryFrom, entryFromPage, fingerprintOf, questionFor, requestFor } from './reading.mjs';
 import { compareVersions } from './versions.mjs';
 
 const MONTH = 30 * 24 * 60 * 60 * 1000;
@@ -78,6 +78,39 @@ export function trapsOf(list) {
   });
 }
 
+/** The mark of the text a known answer was read on: once the vendor changes the page, nobody knows it any more. */
+export const markOf = ({ page }) => createHash('sha256').update(JSON.stringify(page.sections)).digest('hex').slice(0, 16);
+
+/**
+ * The advisories whose answer was read on the page beforehand, apart from this code: `{ known, changed }`. `list`: the content of `trial-advisories.json`,
+ * `[{ cve, product, page, text, gives }]`, where `gives` holds every version that the page gives for this product and
+ * this CVE. `questions`: those of today. `changed`: how many are left out, because their page is another one now.
+ */
+export function advisoriesOf(list, questions) {
+  const today = new Map(questions.map((one) => [`${one.productKey} ${one.cve}`, one]));
+  const known = list.flatMap(({ cve, product, text, gives }) => {
+    const on = today.get(`${product} ${cve}`);
+    return on && markOf(on) === text ? [{ on, gives }] : [];
+  });
+  return { known, changed: list.length - known.length };
+}
+
+const [TRAP, GATEWAY, MANAGER] = ['CVE-2026-990101', { name: 'Acme Gateway', called: ['Acme Gateway Software'], cve_names: [['Acme', 'Acme Gateway Software']], cpe_products: [] }, 'Acme Gateway Manager'];
+/** What surrounds the text that counts, as on any advisory. */
+const FRAME = ['Fixed Software\nAcme has released software updates that address this vulnerability. Customers may only install software for which they have a valid license.\nFixed Releases\n', '\nThe response team validates only the affected and fixed release information that is documented in this advisory.'];
+
+/** The traps of the advisories, the content of `trial-advisory-traps.json`: `[{ why, text, gives, others }]`. */
+export const advisoryTrapsOf = (list) => list.map(({ why, text, gives = [], others = [] }) => ({
+  gives, trap: why,
+  on: {
+    cve: TRAP, productKey: 'trap', product: GATEWAY, others: [MANAGER], affected: ['4.2.7', '4.2.8', '4.3.3', '4.3.4'],
+    page: { url: 'https://acme.test/advisory', title: 'Acme Gateway Denial of Service Vulnerability', cves: [TRAP, ...others], sections: ['Summary\nA vulnerability in the parser of Acme Gateway could allow an unauthenticated, remote attacker to cause a denial of service.', FRAME.join(text)] },
+  },
+}));
+
+/** The question on one known answer, release notes or advisory. Null when the text is too long. */
+export const questionOn = (one) => (one.on ? askAdvisory(one.on) : ask(one.candidate));
+
 /** How many CVEs left aside today would be asked, and how many of them were announced in the last 30 days. */
 export function openQuestions(candidates, records, now) {
   const open = candidates.filter((candidate) => questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), records.get(candidate.cve)));
@@ -103,7 +136,9 @@ function blinded(record) {
  * - `right`.
  * `caught`: the model was wrong, and the checks kept it out.
  */
-export function scoreOf({ candidate, record, expected, safe, hard, trap = null }, answer) {
+export function scoreOf(one, answer) {
+  if (one.on) return scoreOnPage(one, answer);
+  const { candidate, record, expected, safe, hard, trap = null } = one;
   const outside = (versions, list) => versions.some((version) => !list.includes(version));
   // Some traps never reach the model outside the trial: the rules see them first.
   const stopped = trap !== null && !questionFor(candidate, doubtInNotes(candidate.mentions, candidate.history), record);
@@ -114,6 +149,19 @@ export function scoreOf({ candidate, record, expected, safe, hard, trap = null }
 }
 
 /**
+ * The same for an advisory. `right`: the model gave every version of the page, and what enters is among them. The
+ * checks can still leave some out, that no version held as affected compares with: that is not an error of the model.
+ */
+function scoreOnPage({ on, gives, trap = null }, answer) {
+  const said = answer?.verdict === 'fixed' ? answer.releases.map(({ version }) => version) : [];
+  const { entry, problem = null } = answer ? entryFromPage(answer, on) : {};
+  const given = entry?.fixed ?? [];
+  const outside = (versions) => versions.some((version) => !gives.includes(version));
+  const outcome = outside(given) ? 'wrong' : !outside(said) && gives.every((version) => said.includes(version)) ? 'right' : 'silent';
+  return { cve: on.cve, product: on.productKey, hard: true, trap, expected: gives, given, outcome: outcome === 'silent' && gives.length === 0 ? 'right' : outcome, caught: outcome !== 'wrong' && outside(said), problem, reason: answer?.reason ?? null };
+}
+
+/**
  * Asks about each CVE of `known`, a few at a time: `{ answers, failed, stopped }`. `held`: the answers already
  * paid, by fingerprint, never asked again. `save` receives them all after each new one, so that a trial cut
  * short loses nothing. A refusal of the API, or `budget` dollars, stops the questions.
@@ -121,7 +169,7 @@ export function scoreOf({ candidate, record, expected, safe, hard, trap = null }
 export async function runTrial({ known, settings, held = [], asked, budget, prices, size = 4, save = () => {} }) {
   const answers = new Map(held.map((answer) => [answer.fingerprint, answer]));
   let [failed, stopped] = [0, null];
-  const queue = known.map(({ candidate }) => ask(candidate)).filter(Boolean)
+  const queue = known.map(questionOn).filter(Boolean)
     .map((question) => ({ question, fingerprint: fingerprintOf(question, settings) })).filter(({ fingerprint }) => !answers.has(fingerprint));
   await Promise.all(Array.from({ length: size }, async () => {
     while (queue.length > 0 && !stopped) {
@@ -145,7 +193,7 @@ export async function runTrial({ known, settings, held = [], asked, budget, pric
 /** The scores of the CVEs of `known` that have an answer. One too long to be asked is `silent`, as it will be. */
 export function scoresOf(known, answers, settings) {
   return known.flatMap((one) => {
-    const question = ask(one.candidate);
+    const question = questionOn(one);
     const held = question && answers.get(fingerprintOf(question, settings));
     if (question && !held) return [];
     return [{ ...scoreOf(one, held?.answer ?? null), answered: Boolean(held?.answer), usage: held?.usage ?? null }];

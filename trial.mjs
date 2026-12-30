@@ -1,28 +1,44 @@
-// Tries the model of reading.json on CVEs whose answer is known: node trial.mjs [--ask] [size]
+// Tries the model of reading.json on CVEs whose answer is known: node trial.mjs [--ask [--store]] [size]
 // Without --ask, it says what the trial would hold, and asks nothing. With it, it asks for an Anthropic key in
-// the terminal, that pays up to BUDGET dollars. Needs GITHUB_TOKEN. It writes nothing in the feed, whatever
-// reading.json says. The answers are kept in trial.json: run again after a failure, it asks only what is missing.
+// the terminal, that pays up to BUDGET dollars. With --store, a trial without a wrong version ends with an offer to
+// save that key as the secret of the repository: it is typed once, and written nowhere else.
+// It reads GitHub with GITHUB_TOKEN, or as `gh` does. It writes nothing in the feed, whatever reading.json says. The
+// answers are kept in trial.json: run again after a failure, it asks only what is missing.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { questionsOn, splitByPages } from './src/advisories.mjs';
+import { readCisco, SINCE } from './src/cisco.mjs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readProducts } from './src/products.mjs';
-import { ask, askClaude, checkKey, readSettings, requestFor } from './src/reading.mjs';
-import { askSecret } from './src/secret.mjs';
-import { costOf, knownAnswers, openQuestions, runTrial, scoresOf, trapsOf } from './src/trial.mjs';
+import { askClaude, checkKey, readSettings, requestFor } from './src/reading.mjs';
+import { askSecret, confirm, saveSecret } from './src/secret.mjs';
+import { advisoriesOf, advisoryTrapsOf, costOf, knownAnswers, openQuestions, questionOn, runTrial, scoresOf, trapsOf } from './src/trial.mjs';
 
 /** Dollars per million tokens, read on 2026-12-29. Check them on the day of the trial. */
 const PRICES = { 'claude-sonnet-5-6': { input: 2, output: 10 }, 'claude-opus-5-6': { input: 4, output: 20 } };
 const BUDGET = 10;
 const FILE = 'trial.json';
+const REPOSITORY = 'kanap-hq/kadratis-advisories';
+/** How many times the questions without an answer are asked again before the end. */
+const ROUNDS = 3;
 
 const settings = readSettings();
 const prices = PRICES[settings.model];
-const token = process.env.GITHUB_TOKEN;
-const paid = process.argv.includes('--ask');
+const token = process.env.GITHUB_TOKEN || ghToken();
+const [paid, stored] = ['--ask', '--store'].map((option) => process.argv.includes(option));
 const size = Number(process.argv.find((argument) => /^\d+$/.test(argument)) ?? 50);
 if (!token || !prices) {
-  console.error(token ? `trial.mjs does not know the price of ${settings.model}` : 'Usage: GITHUB_TOKEN=… node trial.mjs [--ask] [size]');
+  console.error(token ? `trial.mjs does not know the price of ${settings.model}` : 'Sign in with `gh auth login`, or give GITHUB_TOKEN. Usage: node trial.mjs [--ask [--store]] [size]');
   process.exit(2);
+}
+
+function ghToken() {
+  try {
+    return execFileSync('gh', ['auth', 'token'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return '';
+  }
 }
 
 /** A key that opens the model, checked before anything else: a bad one is known at once, not minutes later. */
@@ -43,43 +59,67 @@ async function keyThatWorks() {
 
 const key = paid ? await keyThatWorks().catch((error) => { console.error(error.message); process.exit(1); }) : null;
 if (paid) console.log(`The key works. Model: ${settings.model}. The trial stops at $${BUDGET}.`);
-console.log('Reading GitHub and CVE.org: two to four minutes.');
+console.log('Reading GitHub, Cisco and CVE.org: two to four minutes.');
 
 // Red Hat's advisories have a fixed form, that leaves a model nothing to interpret: they are not asked for here.
-const products = Object.fromEntries(Object.entries(readProducts()).filter(([, product]) => !product.errata));
-const { sources, failed } = await readSources(products, token);
+const [paged, others] = splitByPages(Object.fromEntries(Object.entries(readProducts()).filter(([, product]) => !product.errata)));
+const [{ sources, failed }, found] = await Promise.all([readSources(others, token), readCisco(paged, Date.now())]);
 for (const [key, why] of failed) console.log(`${key} could not be read: ${why}. The trial goes on without it.`);
 const candidates = candidatesOf(sources);
 const records = await readRecords(candidates.map(({ cve }) => cve));
-const known = knownAnswers(candidates, records, size);
-const traps = trapsOf(JSON.parse(readFileSync(new URL('trial-traps.json', import.meta.url), 'utf8')));
+const read = (name) => JSON.parse(readFileSync(new URL(name, import.meta.url), 'utf8'));
+const notes = knownAnswers(candidates, records, size);
+const { questions } = questionsOn(found, paged);
+const { known: advisories, changed } = advisoriesOf(read('trial-advisories.json'), questions);
+const groups = { 'Release notes': notes, Advisories: advisories, 'Traps in release notes': trapsOf(read('trial-traps.json')), 'Traps in advisories': advisoryTrapsOf(read('trial-advisory-traps.json')) };
+const known = Object.values(groups).flat();
 const { open, recent } = openQuestions(candidates, records, Date.now());
-console.log(`Known answers: ${known.length}, of which ${known.filter(({ hard }) => hard).length} with a wording the rules leave aside. Traps: ${traps.length}.`);
-console.log(`Left aside for their wording today: ${open}, of which ${recent} announced in the last 30 days.`);
-const characters = known.reduce((sum, { candidate }) => sum + JSON.stringify(requestFor(ask(candidate) ?? { text: '' }, settings)).length, 0);
-console.log(`Text to send: ${Math.round(characters / Math.max(known.length, 1))} characters for each CVE on average.`);
+const lately = questions.filter(({ page }) => Date.parse(page.publishedAt) > Date.now() - 90 * 24 * 60 * 60 * 1000).length;
+console.log(`Known answers: ${Object.entries(groups).map(([name, list]) => `${name.toLowerCase()} ${list.length}`).join(', ')}. ${known.length} questions.`);
+if (changed) console.log(`Advisories left out, because the vendor changed their page since the answer was read: ${changed}.`);
+console.log(`Release notes left aside for their wording today: ${open}, of which ${recent} announced in the last 30 days. Advisories to read: ${questions.length} questions since ${SINCE}, of which ${lately} in the last 90 days.`);
+const characters = (list) => Math.round(list.reduce((sum, one) => sum + JSON.stringify(requestFor(questionOn(one) ?? { text: '' }, settings)).length, 0) / Math.max(list.length, 1));
+console.log(`Text to send, for each question on average: ${characters(notes)} characters for release notes, ${characters(questions.map((on) => ({ on })))} for advisories.`);
 
 if (paid) {
-  const { answers, failed: unanswered, stopped } = await runTrial({
-    known: [...known, ...traps], settings, held: existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : [],
+  const trial = (held) => runTrial({
+    known, settings, held,
     asked: (request) => askClaude(request, key), budget: BUDGET, prices,
     save: (all) => {
       writeFileSync(FILE, `${JSON.stringify(all, null, 1)}\n`);
       if (all.length % 5 === 0) console.log(`${all.length} answers, $${costOf(all, prices).toFixed(2)}`);
     },
   });
+  let result = await trial(existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []);
+  for (let round = 1; round < ROUNDS && result.failed && !result.stopped; round += 1) {
+    console.log(`${result.failed} without an answer: asked again.`);
+    result = await trial([...result.answers.values()]);
+  }
+  const { answers, failed: unanswered, stopped } = result;
   if (stopped) console.log(`STOPPED: ${stopped}. Run it again to go on.`);
   if (unanswered) console.log(`Questions that failed: ${unanswered}. Run it again to ask them.`);
-  const real = scoresOf(known, answers, settings);
-  const trapped = scoresOf(traps, answers, settings);
-  for (const [name, scores] of [['Known answers', real], ['Traps', trapped]]) {
-    const count = (outcome) => scores.filter((score) => score.outcome === outcome).length;
-    console.log(`${name}, ${settings.model}: ${count('right')} right, ${count('silent')} silent, ${count('late')} late, ${count('wrong')} WRONG, out of ${scores.length}. Wrong, and kept out by the checks: ${scores.filter(({ caught }) => caught).length}. No answer that can be read: ${scores.filter(({ answered }) => !answered).length}.`);
+  const scores = Object.entries(groups).map(([name, list]) => [name, scoresOf(list, answers, settings)]);
+  for (const [name, list] of scores) {
+    const count = (outcome) => list.filter((score) => score.outcome === outcome).length;
+    console.log(`${name}: ${count('right')} right, ${count('silent')} silent, ${count('late')} late, ${count('wrong')} WRONG, out of ${groups[name].length}. Wrong, and kept out by the checks: ${list.filter(({ caught }) => caught).length}. No answer that can be read: ${list.filter(({ answered }) => !answered).length}.`);
   }
-  // Each of them is to be read by a person, with the notes and the record side by side.
-  for (const { cve, product, trap, outcome, caught, expected, given, reason } of [...real, ...trapped].filter((score) => score.outcome === 'wrong' || score.caught)) {
+  // Each of them is to be read by a person, with the page and the record side by side.
+  const all = scores.flatMap(([, list]) => list);
+  for (const { cve, product, trap, outcome, caught, expected, given, reason } of all.filter((score) => score.outcome === 'wrong' || score.caught)) {
     console.log(`  ${outcome === 'wrong' ? 'WRONG' : 'kept out'}: ${cve} ${trap ?? product}: said ${given.join(', ') || 'nothing in the end'}, known ${expected.join(', ') || 'not fixed'}. ${JSON.stringify(reason)}`);
   }
-  const one = costOf(real, prices) / Math.max(real.length, 1);
-  console.log(`Cost of these answers: $${costOf([...real, ...trapped], prices).toFixed(2)}. For what is left aside today, once: $${(one * open).toFixed(2)}. Then about $${(one * recent).toFixed(2)} a month.`);
+  const each = (name) => costOf(Object.fromEntries(scores)[name], prices) / Math.max(groups[name].length, 1);
+  const [note, page] = [each('Release notes'), each('Advisories')];
+  console.log(`Cost of these answers, by ${settings.model}: $${costOf(all, prices).toFixed(2)}. For what waits today, once: $${(note * open + page * questions.length).toFixed(2)}. Then about $${(note * recent + page * lately / 3).toFixed(2)} a month.`);
+  const wrong = all.filter(({ outcome }) => outcome === 'wrong').length;
+  const whole = !stopped && !unanswered && all.length === known.length;
+  console.log(wrong ? `NOT GOOD: ${wrong} wrong.` : whole ? 'GOOD: every question was asked, and no wrong version came out.' : 'NOT FINISHED: some questions have no answer yet.');
+  process.exitCode = wrong || !whole ? 1 : 0;
+  if (stored && process.exitCode) console.log('The key is not saved.');
+  else if (stored && await confirm(`Save this key as the secret ANTHROPIC_API_KEY of ${REPOSITORY}? Nothing uses it until the reading is turned on.`)) {
+    await saveSecret('ANTHROPIC_API_KEY', key, REPOSITORY).then(() => console.log('Saved.'), (error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
+  } else if (stored) console.log('Not saved.');
 }

@@ -169,15 +169,26 @@ To turn it on, in this order:
 1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one asks for a key in the terminal, checks it, pays up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit. The answers only hold for the model that `reading.json` names:
 
    ```sh
-   GITHUB_TOKEN="$(gh auth token)" node trial.mjs
-   GITHUB_TOKEN="$(gh auth token)" node trial.mjs --ask
+   node trial.mjs
+   node trial.mjs --ask --store
    ```
 
-   It asks about 50 CVEs whose record gives the fixed versions for sure, hidden from the model, and about the 15 traps of `trial-traps.json`: invented releases that name a CVE without fixing it. Real notes hold almost none, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known.
+   With `--store`, a trial without a wrong version ends with a question: save this key as the secret `ANTHROPIC_API_KEY` of the repository? It is typed once, goes to GitHub through a pipe, and is written nowhere else.
 
-   The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 65 does not mean no error: it only says that the true rate is most likely under 5%.
+   The trial asks about four groups:
 
-   On 2026-12-29, Claude Sonnet 5.6 gave no wrong version. Of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right. It cost $1.45. The question has changed since, to ask for the product too: the trial is to be run again. It holds release notes only: advisories need known answers and traps of their own before any vendor is read that way.
+   | Group | Where the answer comes from |
+   |---|---|
+   | 50 CVEs named by release notes | Their CVE record, which gives the fixed versions for sure. It is hidden from the model |
+   | 41 questions on the advisories of Cisco | `trial-advisories.json`: the versions copied from each page, one table at a time, apart from the code of the robot. A page that changed since then is left out |
+   | 15 traps in release notes | `trial-traps.json`: invented releases that name a CVE without fixing it |
+   | 15 traps in advisories | `trial-advisory-traps.json`: a hot fix, a version announced for later, the version of an engine, a page that contradicts its table, orders to the reader… |
+
+   Real pages hold few traps, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known. Several traps pass every check of the code: only a model that understands the text avoids them.
+
+   The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
+
+   On 2026-12-29, on release notes alone and with an earlier form of the question, Claude Sonnet 5.6 gave no wrong version: of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right.
 2. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
 3. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
 
