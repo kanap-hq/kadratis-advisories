@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { checkProducts } from '../src/checks.mjs';
+import { checkProducts, USUAL } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
 import { READING } from '../src/feed.mjs';
 import { answerIn, askAdvisory, askClaude, checkKey, entryFrom, fingerprintOf, questionFor, readAside, readerWith, readRefused, readSettings, requestFor } from '../src/reading.mjs';
@@ -52,10 +52,12 @@ async function pass(response, { notes, cveRecord = record(), refused = [], readi
 /** The entries of one candidate, for one answer. */
 const entriesOf = async (candidate, list) => (await readAside({ left: [{ candidate, reason: 'no_fix_wording' }], records: new Map([[CVE, record()]]), reader: readerWith({ readings: [], refused: [], settings, asked: async () => said('fixed', list), now: NOW }) })).entries;
 
-test('the reading is off, and no workflow holds its key', () => {
-  assert.equal(readSettings().enabled, false);
+test('the reading is on, with the model that was tried, and a limit on the questions of one pass', () => {
+  const { enabled, model, per_pass: limit } = readSettings();
+  assert.deepEqual([enabled, model], [true, 'claude-sonnet-5-6']);
+  // Up to seven versions for each question: a quarter of what a pass accepts by itself is left to the other sources.
+  assert.ok(limit > 0 && limit * 7 <= USUAL.added * 0.75);
   assert.deepEqual(readRefused(), []);
-  for (const name of ['feed.yml', 'test.yml']) assert.doesNotMatch(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8'), /ANTHROPIC/);
 });
 
 test('what the model points at enters once checked, with the vendor\'s own words', async () => {
@@ -203,7 +205,7 @@ test('a person can take an entry back, and it stays out whatever the page become
   assert.throws(() => check(entry, { settings, refused }), /took this entry back/);
   assert.throws(() => check({ ...entry, status: 'to_confirm' }, { settings, refused: [] }), /does not write/);
   assert.throws(() => check(entry, { settings: { ...settings, enabled: false }, refused: [] }), /is off/);
-  assert.throws(() => check(entry), /is off/);
+  assert.doesNotThrow(() => check(entry));
   assert.throws(() => check({ ...entry, source_url: 'https://github.com/evil/server/releases/tag/v2.2.5' }, { settings, refused: [] }), /the source is not/);
 });
 

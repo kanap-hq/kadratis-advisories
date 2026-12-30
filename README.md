@@ -12,7 +12,8 @@ Many CVE records name a product without saying which release brings the fix. The
 | `feed/sources.json` | The sources that could not be read at the last pass, and since when. Empty most of the time |
 | `keys/` | The public keys that verify the feed |
 | `products.json` | The products read, where their vendor speaks, and how their versions are written |
-| `reading.json`, `refused.json` | The [reading by a language model](#the-reading-by-a-language-model), switched off, and the entries a person took back from it |
+| `feed/readings.json` | What the [language model](#the-reading-by-a-language-model) answered, page by page |
+| `reading.json`, `refused.json` | Its settings, and the entries a person took back from it |
 | [FORMAT.md](FORMAT.md) | Every field, and how to read an entry against an installed version |
 
 ## What an entry means
@@ -28,7 +29,7 @@ Many CVE records name a product without saying which release brings the fix. The
 | Release notes on GitHub | All but the ones below | A passage that names the CVE and speaks of its repair |
 | Changelogs on GitHub | Amazon Corretto | A row of the table "The following CVEs are addressed in…", in the section of that very version |
 | Red Hat's security advisories | OpenShift Container Platform, Satellite | An advisory whose title names the version of the product, and that lists the CVE among its fixes |
-| Cisco's security advisories | 13 products of Cisco, once the [reading by a language model](#the-reading-by-a-language-model) is on | A row or a sentence that gives the first fixed release of the product, for the CVE |
+| Cisco's security advisories | 13 products of Cisco | A row or a sentence that gives the first fixed release of the product, for the CVE |
 
 What these sources do not say:
 
@@ -105,11 +106,11 @@ There is nothing to install.
 
 ```sh
 node --test                                             # the tests, without network
-GITHUB_TOKEN="$(gh auth token)" node build.mjs out      # reads the notes, writes out/ unsigned
+GITHUB_TOKEN="$(gh auth token)" node build.mjs out      # reads the sources, writes out/ unsigned
 node check-freshness.mjs                                # exit code 1 when the feed, or one of its sources, is over 24 hours old
 ```
 
-`out/set-aside.json` lists every CVE left out, with its reason.
+`out/set-aside.json` lists every CVE left out, with its reason. `build.mjs` also needs a key in `ANTHROPIC_API_KEY`, unless `enabled` is `false` in `reading.json`.
 
 To add a product, describe it in `products.json`: its key in the Kadratis catalog, where its vendor speaks, the pattern of its stable versions, its branches, and the names CVE records give it. The vendor speaks in one of these places:
 
@@ -126,9 +127,7 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 
 ## The reading by a language model
 
-**It is off.** `reading.json` says so, no workflow holds a key, and the robot sends no page to anyone. The code is there, tested with simulated answers.
-
-It is meant for two things: the advisories of Cisco, which speak of versions in free text and in tables of many forms; and the CVEs left out of the release notes for their wording only, when nothing else gives the fixed versions. On 29 December 2026 there are 72 of these, none later than 2025.
+The robot asks Claude, by Anthropic, about two things: the advisories of Cisco, which speak of versions in free text and in tables of many forms; and the CVEs left out of the release notes for their wording only, when nothing else gives the fixed versions. On 29 December 2026 there are 72 of these, none later than 2025.
 
 One model reads the page, once. It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass. For release notes:
 
@@ -164,33 +163,41 @@ The pages travel as data, apart from the instructions. One that tried to give or
 
 **When the model does not answer**, because the key is refused, spent, or the service is down, the entries of the advisories stay as published, `feed/sources.json` keeps the date, and `check-freshness.mjs` fails after a day, as for any source. The answers are kept in `feed/readings.json`: the same text is never paid for twice, and a text that gets no answer is asked about three times at most.
 
-To turn it on, in this order:
+### The settings
 
-1. Try it on CVEs whose answer is known. The first command counts and asks nothing. The second one asks for a key in the terminal, checks it, pays up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit. The answers only hold for the model that `reading.json` names:
+`reading.json` holds them:
 
-   ```sh
-   node trial.mjs
-   node trial.mjs --ask --store
-   ```
+- `enabled`: set it to `false` to stop. Nothing is sent any more, the entries read by the model leave the feed, each with its reason, and the rest stays.
+- `model` and `effort`. After a change, each answer holds until the new one replaces it, on the same text.
+- `per_pass`: how many questions one pass can pay for. The first passes ask about every advisory since 1 July 2026, the newest first, and take four to five days; then there are a few new questions a week. Fifteen questions leave room for the other sources under the number of versions that a pass can add without a person (see [When a pass fails](#when-a-pass-fails)). Give the key a monthly spend limit too, in the console of the provider.
 
-   With `--store`, a trial without a wrong version ends with a question: save this key as the secret `ANTHROPIC_API_KEY` of the repository? It is typed once, goes to GitHub through a pipe, and is written nowhere else.
+The key is the secret `ANTHROPIC_API_KEY` of the repository. One step of the workflow sees it, and that step cannot write anything in the repository.
 
-   The trial asks about four groups:
+### The trial
 
-   | Group | Where the answer comes from |
-   |---|---|
-   | 50 CVEs named by release notes | Their CVE record, which gives the fixed versions for sure. It is hidden from the model |
-   | 41 questions on the advisories of Cisco | `trial-advisories.json`: the versions copied from each page, one table at a time, apart from the code of the robot. A page that changed since then is left out |
-   | 15 traps in release notes | `trial-traps.json`: invented releases that name a CVE without fixing it |
-   | 15 traps in advisories | `trial-advisory-traps.json`: a hot fix, a version announced for later, the version of an engine, a page that contradicts its table, orders to the reader… |
+`trial.mjs` tries the model on CVEs whose answer is known. Run it before changing the model, the effort or the question. The first command counts and asks nothing. The second one asks for a key in the terminal, checks it, pays up to 10 dollars, and prints the errors and the cost. Give it a key that belongs to a workspace of its own, with a monthly spend limit. The answers only hold for the model that `reading.json` names:
 
-   Real pages hold few traps, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known. Several traps pass every check of the code: only a model that understands the text avoids them.
+```sh
+node trial.mjs
+node trial.mjs --ask --store
+```
 
-   The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
+With `--store`, a trial without a wrong version ends with a question: save this key as the secret `ANTHROPIC_API_KEY` of the repository? It is typed once, goes to GitHub through a pipe, and is written nowhere else.
 
-   On 2026-12-29, on release notes alone and with an earlier form of the question, Claude Sonnet 5.6 gave no wrong version: of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right.
-2. In the workflow, give `ANTHROPIC_API_KEY` to the step that runs `build.mjs`, and add `feed/readings.json` to the files committed: it keeps the answers, so that a page is not paid for twice.
-3. Set `enabled` to `true` in `reading.json`. `per_pass` limits the questions of one pass. Two tests hold today's state, the switch and the single secret of the workflow: change them in the same commit.
+The trial asks about four groups:
+
+| Group | Where the answer comes from |
+|---|---|
+| 50 CVEs named by release notes | Their CVE record, which gives the fixed versions for sure. It is hidden from the model |
+| 41 questions on the advisories of Cisco | `trial-advisories.json`: the versions copied from each page, one table at a time, apart from the code of the robot. A page that changed since then is left out |
+| 15 traps in release notes | `trial-traps.json`: invented releases that name a CVE without fixing it |
+| 15 traps in advisories | `trial-advisory-traps.json`: a hot fix, a version announced for later, the version of an engine, a page that contradicts its table, orders to the reader… |
+
+Real pages hold few traps, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known. Several traps pass every check of the code: only a model that understands the text avoids them.
+
+The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
+
+On 2026-12-29, on release notes alone and with an earlier form of the question, Claude Sonnet 5.6 gave no wrong version: of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right.
 
 ## When a pass fails
 

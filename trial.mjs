@@ -116,7 +116,7 @@ if (paid) {
   console.log(wrong ? `NOT GOOD: ${wrong} wrong.` : whole ? 'GOOD: every question was asked, and no wrong version came out.' : 'NOT FINISHED: some questions have no answer yet.');
   process.exitCode = wrong || !whole ? 1 : 0;
   if (stored && process.exitCode) console.log('The key is not saved.');
-  else if (stored && await confirm(`Save this key as the secret ANTHROPIC_API_KEY of ${REPOSITORY}? Nothing uses it until the reading is turned on.`)) {
+  else if (stored && await confirm(`Save this key as the secret ANTHROPIC_API_KEY of ${REPOSITORY}? From then on, each pass of the Feed workflow pays its questions with it.`)) {
     await saveSecret('ANTHROPIC_API_KEY', key, REPOSITORY).then(() => console.log('Saved.'), (error) => {
       console.error(error.message);
       process.exitCode = 1;

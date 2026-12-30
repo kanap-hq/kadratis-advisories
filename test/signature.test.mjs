@@ -121,6 +121,7 @@ test('what the model read is signed when the reading is on, unless a person took
   const read = { ...entry, method: 'ai_reading' };
   const env = { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' };
   prepare(serialize({ generated_at: minutesAgo(10), fixes: [read] }));
+  writeFileSync(join(root, 'reading.json'), JSON.stringify({ ...settings, enabled: false }));
   assert.match((await run('sign.mjs', [out], env)).output, /the reading by a model is off/);
 
   writeFileSync(join(root, 'reading.json'), JSON.stringify({ ...settings, enabled: true }));

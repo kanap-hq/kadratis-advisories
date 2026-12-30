@@ -23,12 +23,15 @@ test('no expression reaches a shell: values go through the environment', () => {
   }
 });
 
-test('the signing key is seen by one step, in the publish environment', () => {
+test('each key is seen by one step: the one of the model that reads, and the one that signs', () => {
   const text = Object.values(workflows).join('\n');
-  assert.equal(text.match(/secrets\./g).length, 1);
+  assert.deepEqual(text.match(/secrets\.\w+/g).sort(), ['secrets.ANTHROPIC_API_KEY', 'secrets.FEED_SIGNING_KEY']);
   const [build, publish] = workflows['feed.yml'].split('\n  publish:\n');
-  assert.doesNotMatch(build, /secrets\.|contents: write|environment:/);
+  assert.doesNotMatch(build, /FEED_SIGNING_KEY|contents: write|environment:/);
+  assert.match(build, /- run: node build\.mjs out\n\s+env:\n(?:\s+(?:#.*|GITHUB_TOKEN: .*)\n)*\s+ANTHROPIC_API_KEY: \$\{\{ secrets\.ANTHROPIC_API_KEY \}\}\n/);
   assert.match(publish, /environment: publish/);
+  // The answers already paid for are kept with the feed.
+  assert.match(publish, /git add .*feed\/readings\.json/);
   assert.match(publish, /- run: node sign\.mjs out\n\s+env:\n\s+FEED_SIGNING_KEY: \$\{\{ secrets\.FEED_SIGNING_KEY \}\}\n/);
 });
 
