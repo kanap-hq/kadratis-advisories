@@ -44,9 +44,10 @@ test('a feed that breaks the format is refused, without quoting its text', () =>
   assert.equal(verdict(later, '2.1', '2.1.4'), 'to_confirm');
 });
 
-test('a version in its vendor\'s own numbering is kept as written, and decides nothing', () => {
+test('a version in its vendor\'s own numbering is kept as written, and has no branch', () => {
   const read = (change) => parse(JSON.stringify({ ...JSON.parse(serialize(feed([entry(1000), entry(1001)]))), fixes: [{ ...entry(1000), ...change }, entry(1001)] })).fixes;
-  const verdicts = (fix) => ['2.1', '14', '15', '16', '9'].flatMap((branch) => ['', '.0', '.1.4', '.99', 'SU1', '(5a)']
+  // Installed versions of digits and dots, in a branch the reader has: they compare with nothing in such an entry.
+  const verdicts = (fix) => ['2.1', '14', '15', '16', '9'].flatMap((branch) => ['', '.0', '.1.4', '.99']
     .map((end) => verdict(fix, branch, `${branch}${end}`, { branchReleased: '2024-01-01', generatedAt: T1 })));
   for (const change of [
     ...['15SU5', 'X15.5.20', '3.3 Patch 12', '9.4(5a)', '4.3(6.260049)', 'v2.1.4', '2.1.4-rc1'].map((version) => ({ fixed: [version] })),

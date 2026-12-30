@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { decompress, parse } from '../src/feed.mjs';
 import { verdict } from '../src/verdict.mjs';
-import { branchIsNewer, branchOf, compareVersions, inBranch } from '../src/versions.mjs';
+import { branchIsNewer, branchOf, compareLastNumber, compareVersions, inBranch } from '../src/versions.mjs';
 
 test('versions compare number by number', () => {
   assert.ok(compareVersions('13.10.0', '13.9.9') > 0);
@@ -27,6 +27,19 @@ test('every example of FORMAT.md reads as written', () => {
     const entry = feed.fixes.find((fix) => fix.cve === example.cve && fix.product === example.product);
     assert.equal(verdict(entry, example.branch, example.installed, { branchReleased: example.branch_released, generatedAt: feed.generated_at }), example.verdict, JSON.stringify(example));
   }
+});
+
+test('without a branch to read, the last number decides between two versions written alike', () => {
+  for (const { fixed, uncertain_from, branch, installed, verdict: expected } of JSON.parse(readFileSync(new URL('../example/last-number.json', import.meta.url)))) {
+    const entry = { status: 'confirmed', fixed, ...(uncertain_from && { uncertain_from }) };
+    assert.equal(verdict(entry, branch, installed, { branchReleased: '2024-01-01', generatedAt: '2026-12-26T10:00:00Z' }), expected, `${fixed} ${installed}`);
+    assert.equal(verdict({ ...entry, status: 'to_confirm' }, branch, installed), 'to_confirm');
+  }
+  for (const nothing of [null, undefined, '', 'latest']) assert.equal(verdict({ status: 'confirmed', fixed: ['15SU5'] }, null, nothing), 'to_confirm');
+  // Both forms in one entry: the branch, when there is one, no longer counts for the digits and dots.
+  assert.equal(verdict({ status: 'confirmed', fixed: ['2.1.4', '15SU5'] }, '2.1', '2.1.3'), 'to_confirm');
+  assert.equal(verdict({ status: 'confirmed', fixed: ['2.1.4', '15SU5'] }, null, '2.1.3'), 'affected');
+  assert.ok(compareLastNumber('9.16\\(4\\)', '9.16(5)') < 0);
 });
 
 test('from uncertain_from on, a branch without a fixed version is never cleared', () => {

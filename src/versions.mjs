@@ -1,5 +1,5 @@
 // Versions are lists of numbers. They compare number by number, never as text. One in its vendor's own
-// numbering (`15SU5`) is a text: it is kept as written, and compared with nothing.
+// numbering (`15SU5`) is a text: it is kept as written, and compared by its last number alone.
 
 export const FIXED_VERSION = /^\d{1,9}(\.\d{1,9}){0,5}$/;
 /** `15SU5`, `X15.5.20`, `3.3 Patch 12`, `9.4(5a)`: a digit, and another sign than digits and dots, which are the form above. */
@@ -7,7 +7,7 @@ export const VENDOR_VERSION = /^(?=.*\d)(?=.*[^\d.])[A-Za-z0-9](?:[A-Za-z0-9 ._(
 
 export const isVersion = (value) => typeof value === 'string' && (FIXED_VERSION.test(value) || VENDOR_VERSION.test(value));
 
-/** Whether every version of an entry is digits and dots. To ask before any comparison: one that is not has no order and no branch. */
+/** Whether every version of an entry is digits and dots. To ask before reading a branch: one that is not has none. */
 export const isComparable = ({ fixed, uncertain_from: from }) => [...fixed, ...(from === undefined ? [] : [from])].every((version) => FIXED_VERSION.test(version));
 
 /** `13.2.9` → [13, 2, 9]. Null for anything but digits and dots. */
@@ -26,6 +26,26 @@ export function compareNumbers(a, b) {
 
 export function compareVersions(a, b) {
   return compareNumbers(numbersOf(a), numbersOf(b));
+}
+
+/**
+ * The order of two versions written alike: the same text once every run of digits is left out, and the same
+ * numbers but the last one, which decides. `15SU4` is before `15SU5`, `3.3 Patch 4` before `3.3 Patch 12`. Null
+ * for any other pair (`14SU4` and `15SU5`, `15SU4a` and `15SU5`), with a number over nine digits, and with a single
+ * number (`14` and `15`): nothing then says that the branch is the same.
+ */
+export function compareLastNumber(a, b) {
+  const [left, right] = [numbersInText(a), numbersInText(b)];
+  if (!left || !right || left.form !== right.form) return null;
+  const last = left.numbers.length - 1;
+  return left.numbers.every((number, i) => i === last || number === right.numbers[i]) ? left.numbers[last] - right.numbers[last] : null;
+}
+
+/** `15SU5` → `#su#` and [15, 5]. The case and repeated spaces do not count. The NVD escapes some signs (`9.16\(4\)`). */
+function numbersInText(raw) {
+  const text = String(raw ?? '').replaceAll('\\', '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const runs = text.match(/\d+/g) ?? [];
+  return runs.length < 2 || runs.some((run) => run.length > 9) ? null : { form: text.replace(/\d+/g, '#'), numbers: runs.map(Number) };
 }
 
 /** Whether `version` starts with `branch`, number by number: `13.2.9` is in `13.2`, not in `13`'s neighbour `1`. */

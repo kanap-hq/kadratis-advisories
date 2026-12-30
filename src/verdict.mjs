@@ -1,7 +1,7 @@
 // How a reader applies an entry to an installed version: the rules of FORMAT.md, line by line.
 // The robot does not publish verdicts. It uses these rules to test its own entries.
 
-import { branchIsNewer, compareNumbers, compareVersions, inBranch, isComparable, numbersOf } from './versions.mjs';
+import { branchIsNewer, compareLastNumber, compareNumbers, compareVersions, FIXED_VERSION, inBranch, isComparable, numbersOf } from './versions.mjs';
 
 /** An optional `v`, one to six numbers, then a suffix. An epoch (`2:1.30.0`) or a seventh number is not readable. */
 const INSTALLED = /^v?(\d{1,9}(?:\.\d{1,9}){0,5})(?![\d:]|\.\d)(.*)$/i;
@@ -10,12 +10,15 @@ const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{
 
 /**
  * `affected`, `fixed`, `not_concerned` or `to_confirm`. `branchReleased`: when the branch first came out,
- * a day or an instant; `generatedAt`: that of the feed. Without them, no branch reads `not_concerned`.
+ * a day or an instant; `generatedAt`: that of the feed. Without them, no branch reads `not_concerned`. No
+ * `branch`: the reader does not have it, or writes it otherwise (`9.24(x)`).
  */
 export function verdict(entry, branch, installed, { branchReleased, generatedAt } = {}) {
-  const read = INSTALLED.exec(String(installed ?? '').trim());
+  if (entry.status !== 'confirmed') return 'to_confirm';
   const key = numbersOf(String(branch ?? ''));
-  if (entry.status !== 'confirmed' || !isComparable(entry) || !key || !read) return 'to_confirm';
+  if (!key || !isComparable(entry)) return byLastNumber(entry, String(installed ?? ''), key !== null);
+  const read = INSTALLED.exec(String(installed ?? '').trim());
+  if (!read) return 'to_confirm';
   const version = numbersOf(read[1]);
   if (!inBranch(read[1], branch)) return 'to_confirm';
   const suffix = read[2];
@@ -32,6 +35,25 @@ export function verdict(entry, branch, installed, { branchReleased, generatedAt 
   // A branch the robot had not seen when it wrote the feed: it can have been cut before the fix.
   const [released, written] = [branchReleased, generatedAt].map(dayOf);
   return released && written && released < written ? 'not_concerned' : 'to_confirm';
+}
+
+/**
+ * Without a branch to read, or with a version in the vendor's own numbering: the last number decides between two
+ * versions written alike, the later fix counts when two do, and anything else is to confirm.
+ */
+function byLastNumber({ fixed, uncertain_from: from }, installed, hasBranch) {
+  // `7.6` is written like `7.4`, and is another branch: from `uncertain_from` on, the robot does not know.
+  if (from !== undefined && (compareLastNumber(installed, from) ?? -1) >= 0) return 'to_confirm';
+  let decided = null;
+  for (const fix of fixed) {
+    const dotted = FIXED_VERSION.test(fix);
+    if (dotted && hasBranch) continue;
+    // What follows a `+` is a build of the same release.
+    const order = compareLastNumber(dotted ? installed.replace(/\+[^]*$/, '') : installed, fix);
+    if (order !== null && (!decided || compareLastNumber(fix, decided.fix) > 0)) decided = { fix, order };
+  }
+  if (!decided) return 'to_confirm';
+  return decided.order < 0 ? 'affected' : 'fixed';
 }
 
 /** The UTC day of a day or of an instant. Null for anything else: an incomplete date is an unknown one. */

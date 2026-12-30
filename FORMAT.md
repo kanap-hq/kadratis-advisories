@@ -90,7 +90,7 @@ A version, in `fixed` or in `uncertain_from`, has one of two forms:
 
 Any other text, `1..2` or seven numbers for instance, breaks the format.
 
-**A version in the vendor's own numbering is shown as written, and compared with nothing.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, the whole entry reads `to_confirm` for every installed version. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
+**A version in the vendor's own numbering is shown as written, and compared [by its last number](#the-last-number) alone.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, none of its versions is read by branch. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
 
 The robot writes digits and dots only today. It removes tag prefixes such as `v`, `release-` or `docker-v` first, and refuses to sign an entry that kept one: `v13.2.9` would be a valid version of the second form, and would lose its verdict. Pre-releases are never listed.
 
@@ -133,11 +133,13 @@ The reader knows the branch of the installed version: it is the version key of i
 
 ### Verdicts
 
+Two readings exist. The table below reads by branch. It needs an entry made of digits and dots only, and a reader that has the branch of the installed version, written with digits and dots. Without one or the other, [the last number](#the-last-number) decides.
+
 Apply the first line that matches.
 
 | # | Case | Verdict |
 |---|---|---|
-| 1 | The entry is not `confirmed`, it holds a version in the vendor's own numbering, the branch or the installed version is unreadable, or the installed version does not belong to the branch | `to_confirm` |
+| 1 | The entry is not `confirmed`, the installed version is unreadable, or it does not belong to the branch | `to_confirm` |
 | 2 | The branch holds a fixed version, and the installed version is lower | `affected` |
 | 3 | The branch holds a fixed version, and the numbers are equal, but the installed version carries a pre-release suffix (`13.2.9-rc.1`) | `to_confirm` |
 | 4 | The branch holds a fixed version, and the installed version is equal or later | `fixed` |
@@ -155,6 +157,35 @@ Notes:
 - An installed version known by its branch only (`13.2`) reads as its first release, `13.2.0`. It is then `affected` when the fix came in a later release of that branch.
 - For line 3, any text after the numbers other than build metadata introduced by `+` counts as a pre-release suffix.
 - The feed adds and clarifies. It never removes a vulnerability that another source keeps on a version: when they disagree, the row stays, marked "to confirm".
+
+### The last number
+
+This reading serves an entry that holds a version in the vendor's own numbering (`15SU5`), and a reader that has no branch for the installed version, or writes it otherwise (`9.24(x)`). An entry that is not `confirmed` still reads `to_confirm`.
+
+An installed version compares with a fixed one when both are written alike:
+
+- they are the same text once each run of digits is replaced by one sign. The case, the spaces at both ends and repeated spaces do not count;
+- they hold two numbers or more, of nine digits at most;
+- all their numbers are equal, the last one excepted.
+
+The last number then decides: lower, `affected`; equal or higher, `fixed`. Any other pair is `to_confirm`.
+
+| Fixed | Installed | Verdict |
+|---|---|---|
+| `15SU5` | `15SU4` | `affected` |
+| `15SU5` | `15SU6` | `fixed` |
+| `15SU5` | `14SU3`, `15SU4a`, `15` | `to_confirm` |
+| `3.3 Patch 12` | `3.3 Patch 4` | `affected` |
+| `3.3 Patch 12` | `3.3` | `to_confirm` |
+| `7.4.13`, without a branch | `7.4.12` | `affected` |
+| `7.4.13`, without a branch | `7.4.12.1`, `7.6.2` | `to_confirm` |
+
+- When two fixed versions compare with the installed one, the later one counts.
+- An installed version written like `uncertain_from`, and equal to it or later, is `to_confirm`: `7.6` is written like `7.4`, and is another branch.
+- Before a comparison with digits and dots, remove a `+` and what follows it: that is a build of the same release.
+- In an entry that mixes both forms, the versions of digits and dots count only for a reader that has no branch to read.
+
+This reading never answers `not_concerned`. `example/last-number.json` holds these cases, and others.
 
 ### Example
 
@@ -197,6 +228,7 @@ The same entry is the same bytes from one pass to the next: one entry per line, 
 | `example/feed.json.gz`, `example/feed.json.gz.sig` | The feed and its signature |
 | `example/test-key.pub.pem` | The public key that verifies it |
 | `example/verdicts.json` | Installed versions and the verdict each one must get |
+| `example/last-number.json` | The same for the reading by the last number, each case with its own `fixed` |
 
 The example is signed with a throwaway key whose private half was destroyed. That key signs nothing else, and a reader must never accept it in production.
 
