@@ -197,7 +197,7 @@ Real pages hold few traps, and a model that always answers "fixed" would shine w
 
 The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
 
-On 2026-12-29, on release notes alone and with an earlier form of the question, Claude Sonnet 5.6 gave no wrong version: of the 50 CVEs, 44 were right, 5 silent and 1 late; of the 15 traps, 15 were right.
+On 2026-12-30, Claude Sonnet 5.6 let no wrong version out of the 121 questions: of the 50 CVEs of release notes, 43 were right, 6 silent and 1 late; of the 41 questions on advisories, 40 were right and 1 silent, its wrong answer kept out by the checks; the 30 traps were right.
 
 ## When a pass fails
 
