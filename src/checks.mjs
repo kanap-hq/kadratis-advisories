@@ -1,8 +1,13 @@
 // The last look before publication. Any failure throws: the previous file then stays in place.
 
-import { keyOf, namesCve } from './feed.mjs';
+import { keyOf, namesCve, READING } from './feed.mjs';
 import { isLifted, LIFTED, REASONS } from './merge.mjs';
-import { historyOf, versionOfTag } from './entries.mjs';
+import { historyOf } from './entries.mjs';
+import { quotes } from './quotes.mjs';
+import { readingProblem, readRefused, readSettings } from './reading.mjs';
+import { sourceOf } from './sources.mjs';
+import { versionOfTag } from './tags.mjs';
+import { isComparable } from './versions.mjs';
 
 /** Below these counts a change is ordinary: one vendor's security release can bring forty CVEs. */
 export const USUAL = { added: 150, removed: 40, share: 0.2 };
@@ -15,15 +20,16 @@ export function checkAgainstReleases(fixes, sources) {
     const known = new Set(tags);
     const stable = releases.filter((release) => !release.prerelease && known.has(release.tag));
     for (const version of entry.fixed) {
-      const release = stable.find((candidate) => versionOfTag(product, candidate.tag) === version);
-      if (!release) throw new Error(`${keyOf(entry)}: ${version} is not a release of the vendor`);
-      if (!namesCve(release.notes, entry.cve)) throw new Error(`${keyOf(entry)}: the notes of ${version} do not name the CVE`);
+      const pages = stable.filter((candidate) => versionOfTag(product, candidate.tag) === version);
+      if (pages.length === 0) throw new Error(`${keyOf(entry)}: ${version} is not a release of the vendor`);
+      if (!pages.some(({ notes }) => namesCve(notes, entry.cve))) throw new Error(`${keyOf(entry)}: the notes of ${version} do not name the CVE`);
     }
-    // The doubt bears on a branch the vendor opened, cut as the catalog cuts it.
-    if (entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
+    // The doubt bears on a branch the vendor opened, cut as the catalog cuts it, or on the one after the last fix.
+    const next = sourceOf(product).nextBranch?.(entry.fixed.at(-1));
+    if (next ? entry.uncertain_from !== next : entry.uncertain_from !== undefined && !historyOf(product, releases, tags).opened.has(entry.uncertain_from)) throw new Error(`${keyOf(entry)}: ${entry.uncertain_from} is not a branch of the vendor`);
     const quoted = stable.find((candidate) => candidate.url === entry.source_url);
     if (!quoted || !entry.fixed.includes(versionOfTag(product, quoted.tag))) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
-    if (!quoted.notes.includes(entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);
+    if (!quotes(quoted.notes, entry.quote)) throw new Error(`${keyOf(entry)}: the quote is not in the notes`);
   }
 }
 
@@ -46,6 +52,9 @@ export function checkContinuity(previous, next, withdrawn) {
     }
   }
 }
+
+/** The feed in place, without the products a person took out of `products.json`: their leaving is no accident. */
+export const stillRead = (previous, products) => previous && { ...previous, fixes: previous.fixes.filter(({ product }) => Object.hasOwn(products, product)) };
 
 /** What changes between two feeds, counted in fixed versions, and the products that lose most of their entries. */
 export function volumeOf(previous, next) {
@@ -88,16 +97,23 @@ export function checkNotes(previous, sources, accepted) {
   }
 }
 
-/** What can be checked without the network, right before signing: the entry belongs to a product read here. */
-export function checkProducts(fixes, products) {
+/**
+ * What can be checked without the network, right before signing: the entry belongs to a product read
+ * here, and its versions are digits and dots, unless its vendor writes them otherwise. The format allows others
+ * everywhere: a tag prefix left in place (`v13.2.9`) would lose the verdict without an error.
+ */
+export function checkProducts(fixes, products, reading = { settings: readSettings(), refused: readRefused() }) {
   for (const entry of fixes) {
     const product = Object.hasOwn(products, entry.product) ? products[entry.product] : null;
     if (!product) throw new Error(`${keyOf(entry)}: products.json does not list this product`);
-    if (entry.status !== 'confirmed' || entry.method !== 'release_notes') throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
-    const page = `https://github.com/${product.repository}/releases/tag/`;
-    if (!entry.source_url.toLowerCase().startsWith(page.toLowerCase())) throw new Error(`${keyOf(entry)}: the source is not in ${product.repository}`);
-    const version = versionOfTag(product, decodeURIComponent(entry.source_url.slice(page.length)));
-    if (!entry.fixed.includes(version)) throw new Error(`${keyOf(entry)}: the source is not the page of a fixed version`);
+    const source = sourceOf(product);
+    if (entry.method === READING) {
+      const unread = readingProblem(entry, reading);
+      if (unread) throw new Error(`${keyOf(entry)}: ${unread}`);
+    } else if (entry.status !== 'confirmed' || entry.method !== source.method) throw new Error(`${keyOf(entry)}: the robot does not write this status or method`);
+    if (!source.anyNumbering && !isComparable(entry)) throw new Error(`${keyOf(entry)}: the robot writes versions of digits and dots only`);
+    const problem = source.pageProblem(product, entry);
+    if (problem) throw new Error(`${keyOf(entry)}: the source is not ${problem}`);
   }
 }
 

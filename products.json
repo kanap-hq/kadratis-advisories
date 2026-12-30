@@ -1,4 +1,13 @@
 {
+  "amazon-corretto": {
+    "name": "Amazon Corretto",
+    "changelogs": { "repository": "corretto/corretto-{branch}", "ref": "develop", "file": "CHANGELOG.md" },
+    "stable_tag": "^(\\d+(?:\\.\\d+){3,4})$",
+    "branches": ["27", "26", "25", "24", "23", "22", "21", "20", "19", "18", "17", "11", "8"],
+    "cve_names": [["Amazon", "Corretto"]],
+    "other_numbering": [["Oracle Corporation", "Oracle Java SE"], ["Oracle Corporation", "Java SE JDK and JRE"], ["Oracle Corporation", "Oracle Java SE, Oracle GraalVM for JDK, Oracle GraalVM Enterprise Edition"], ["Oracle Corporation", "Java"]],
+    "cpe_products": ["a:amazon:corretto"]
+  },
   "apache-activemq": {
     "name": "Apache ActiveMQ",
     "repository": "apache/activemq",
@@ -46,6 +55,97 @@
     "branches": ["2"],
     "cve_names": [["caddyserver", "caddy"]],
     "cpe_products": ["a:caddy_project:caddy", "a:caddyserver:caddy"]
+  },
+  "cisco-asa": {
+    "name": "Cisco Secure Firewall ASA",
+    "advisories": "cisco",
+    "called": ["Secure Firewall ASA"],
+    "cve_names": [["cisco", "adaptive_security_appliance_software"], ["Cisco", "Cisco Adaptive Security Appliance (ASA) Software"], ["Cisco", "Cisco Secure Firewall Adaptive Security Appliance (ASA) Software"]],
+    "cpe_products": ["a:cisco:adaptive_security_appliance_software", "o:cisco:adaptive_security_appliance_software"]
+  },
+  "cisco-asyncos": {
+    "name": "Cisco Secure Email Gateway (AsyncOS)",
+    "advisories": "cisco",
+    "called": ["AsyncOS for Cisco Secure Email Gateway", "AsyncOS Software for Cisco Secure Email Gateway", "Secure Email Gateway"],
+    "cve_names": [["Cisco", "Cisco Email Security Appliance (ESA)"], ["Cisco", "Cisco Secure Email"]],
+    "cpe_products": ["o:cisco:asyncos"]
+  },
+  "cisco-broadworks": {
+    "name": "Cisco BroadWorks",
+    "advisories": "cisco",
+    "called": ["BroadWorks Application Delivery Platform", "BroadWorks Application Server", "BroadWorks Profile Server", "BroadWorks Xtended Services Platform"],
+    "cve_names": [["Cisco", "Cisco BroadWorks"]],
+    "cpe_products": ["a:cisco:broadworks_application_delivery_platform", "a:cisco:broadworks_application_server", "a:cisco:broadworks_profile_server", "a:cisco:broadworks_xtended_services_platform"]
+  },
+  "cisco-catalyst-sd-wan": {
+    "name": "Cisco Catalyst SD-WAN Manager",
+    "advisories": "cisco",
+    "called": ["Catalyst SD-WAN"],
+    "cve_names": [["cisco", "catalyst_sd-wan_manager"], ["Cisco", "Cisco Catalyst SD-WAN Controller"], ["Cisco", "Cisco Catalyst SD-WAN Manager"], ["Cisco", "Cisco SD-WAN vManage"]],
+    "cpe_products": ["a:cisco:catalyst_sd-wan_manager", "a:cisco:sd-wan_vbond_orchestrator", "a:cisco:sd-wan_vmanage", "a:cisco:sd-wan_vsmart_controller"]
+  },
+  "cisco-cucm": {
+    "name": "Cisco Unified Communications Manager",
+    "advisories": "cisco",
+    "called": ["Unified CM", "Unified CM and Unified CM SME"],
+    "cve_names": [["Cisco", "Cisco Unified Communications Manager"], ["Cisco", "Cisco Unified Communications Manager / Cisco Unity Connection"]],
+    "cpe_products": ["a:cisco:unified_communications_manager"]
+  },
+  "cisco-expressway": {
+    "name": "Cisco Expressway",
+    "advisories": "cisco",
+    "called": ["Expressway Series"],
+    "cve_names": [["Cisco", "Cisco TelePresence Video Communication Server (VCS)"], ["Cisco", "Cisco TelePresence Video Communication Server (VCS) Expressway"]],
+    "cpe_products": ["a:cisco:expressway", "a:cisco:telepresence_video_communication_server"]
+  },
+  "cisco-fmc": {
+    "name": "Cisco Secure Firewall Management Center",
+    "advisories": "cisco",
+    "called": ["Secure FMC", "Secure FTD Software Release and Secure FMC", "Secure Firewall FMC"],
+    "cve_names": [["Cisco", "Cisco Firepower Management Center"], ["Cisco", "Cisco Secure Firewall Management Center (FMC)"], ["cisco", "firepower_management_center"]],
+    "cpe_products": ["a:cisco:firepower_management_center", "a:cisco:secure_firewall_management_center"]
+  },
+  "cisco-ftd": {
+    "name": "Cisco Secure Firewall Threat Defense",
+    "advisories": "cisco",
+    "called": ["Secure FTD", "Secure FTD Software Release and Secure FMC", "Secure Firewall FTD"],
+    "cve_names": [["Cisco", "Cisco Firepower Threat Defense Software"], ["Cisco", "Cisco Secure Firewall Threat Defense (FTD) Software"], ["cisco", "firepower_threat_defense_software"]],
+    "cpe_products": ["a:cisco:firepower_threat_defense", "a:cisco:secure_firewall_threat_defense", "o:cisco:firepower_threat_defense"]
+  },
+  "cisco-ios": {
+    "name": "Cisco IOS",
+    "advisories": "cisco",
+    "called": [],
+    "cve_names": [["Cisco", "Cisco IOS"], ["Cisco", "Cisco IOS Software"], ["Cisco", "IOS"]],
+    "cpe_products": ["o:cisco:ios"]
+  },
+  "cisco-ios-xe": {
+    "name": "Cisco IOS XE",
+    "advisories": "cisco",
+    "called": [],
+    "cve_names": [["Cisco", "Cisco IOS XE Software"]],
+    "cpe_products": ["a:cisco:ios_xe", "o:cisco:ios_xe"]
+  },
+  "cisco-ise": {
+    "name": "Cisco Identity Services Engine",
+    "advisories": "cisco",
+    "called": ["ISE", "ISE and ISE-PIC"],
+    "cve_names": [["Cisco", "Cisco Identity Services Engine Software"]],
+    "cpe_products": ["a:cisco:identity_services_engine"]
+  },
+  "cisco-nx-os": {
+    "name": "Cisco NX-OS",
+    "advisories": "cisco",
+    "called": [],
+    "cve_names": [["Cisco", "Cisco NX-OS Software"]],
+    "cpe_products": ["a:cisco:nx-os", "o:cisco:nx-os"]
+  },
+  "cisco-smart-license-utility": {
+    "name": "Cisco Smart License Utility",
+    "advisories": "cisco",
+    "called": [],
+    "cve_names": [["Cisco", "Cisco Smart License Utility"]],
+    "cpe_products": ["a:cisco:smart_license_utility"]
   },
   "consul": {
     "name": "HashiCorp Consul",
@@ -247,6 +347,32 @@
     "branches": ["2.15", "2.14", "2.13", "2.12", "2.11", "2.10", "2.9", "2.8"],
     "cve_names": [["SUSE", "Rancher"]],
     "cpe_products": ["a:rancher:rancher", "a:suse:rancher"]
+  },
+  "red-hat-openshift": {
+    "name": "Red Hat OpenShift Container Platform",
+    "errata": {
+      "packages": ["openshift4/ose-", "openshift5/ose-"],
+      "products": "^Red Hat OpenShift Container Platform\\b",
+      "title": "^(Red Hat Security Advisory: OpenShift Container Platform (\\d+\\.\\d+\\.\\d+)) (?:bug fix and security|security and extras|packages and security|security) update$",
+      "since": "2026-01-01"
+    },
+    "stable_tag": "^(\\d+\\.\\d+\\.\\d+)$",
+    "branches": ["5.0", "4.22", "4.21", "4.20", "4.19", "4.18", "4.17", "4.16", "4.15", "4.14", "4.13", "4.12"],
+    "cve_names": [],
+    "cpe_products": ["a:redhat:openshift"]
+  },
+  "redhat-satellite": {
+    "name": "Red Hat Satellite",
+    "errata": {
+      "packages": ["satellite"],
+      "products": "^Red Hat Satellite\\b",
+      "title": "^(Red Hat Security Advisory: Satellite (\\d+\\.\\d+\\.\\d+)) Async Update$",
+      "since": "2026-01-01"
+    },
+    "stable_tag": "^(\\d+\\.\\d+\\.\\d+)$",
+    "branches": ["6.19", "6.18", "6.17", "6.16"],
+    "cve_names": [],
+    "cpe_products": ["a:redhat:satellite"]
   },
   "redis": {
     "name": "Redis",

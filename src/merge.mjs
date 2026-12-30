@@ -21,17 +21,25 @@ export const REASONS = {
   fixed_elsewhere: 'The notes place the fix in another release.',
   hidden_characters: 'The passage holds hidden characters.',
   link_to_another_cve: 'The passage links to another CVE than the one it names.',
+  outside_the_table: 'The changelog names the CVE outside its table of fixed CVEs.',
   no_fix_wording: 'The notes name the CVE without speaking of a fix.',
   named_twice_in_a_branch: 'Two releases of one branch announce the same fix.',
   higher_version_before_fix: 'A higher version of the same branch came out before the fix.',
   higher_line_after_fix: 'A higher release line of the same branch opened too soon after the fix to be sure it has it.',
+  component_still_affected: 'Red Hat says that a component of the product is still affected, or not fixed.',
+  advisory_without_version: 'An advisory of Red Hat fixes the CVE without naming the version of the product.',
+  advisory_of_another_product: 'Red Hat fixes the CVE in another product only.',
   record_not_published: 'CVE.org does not publish the record any more.',
   record_rejected: 'CVE.org rejected the CVE.',
   record_names_another_product: 'The CVE record does not name the product.',
   record_unreadable: 'The CVE record gives versions that cannot be compared.',
   record_disagrees: 'The CVE record contradicts the notes.',
+  taken_back: 'A person read the page and took the entry back.',
   no_longer_named: 'The notes of the release no longer name the CVE, or the release is gone.',
   product_removed: 'The robot no longer reads this product.',
+  page_changed: 'The vendor changed its advisory, and no reading of the new one confirms the entry yet.',
+  on_two_pages: 'Two advisories of the vendor speak of the CVE, and nothing says which one is right.',
+  reading_off: 'The reading by a language model was switched off.',
 };
 
 /** Why a doubt (`uncertain_from`) ended while the entry stayed. */
@@ -56,12 +64,13 @@ export function merge({ previous, entries, reasons, products, withdrawn, now, wh
   const firstAdded = new Map(withdrawn.map((item) => [keyOf(item), item.added_at]));
   const current = new Map(entries.map((entry) => [keyOf(entry), entry]));
   const left = [];
+  const silent = (product) => (products[product]?.advisories ? 'page_changed' : 'no_longer_named');
 
   const fixes = entries.map((entry) => {
     const key = keyOf(entry);
     const old = before.get(key);
     const gone = old ? old.fixed.filter((version) => !entry.fixed.includes(version)) : [];
-    if (gone.length > 0) left.push(withdrawal(old, gone, 'no_longer_named', now));
+    if (gone.length > 0) left.push(withdrawal(old, gone, silent(old.product), now));
     const next = { ...entry, added_at: old?.added_at ?? firstAdded.get(key) ?? now };
     if (old && isLifted(old, entry)) {
       const reason = whyLifted(old.uncertain_from, entry);
@@ -72,7 +81,7 @@ export function merge({ previous, entries, reasons, products, withdrawn, now, wh
   });
   for (const [key, old] of before) {
     if (current.has(key)) continue;
-    const reason = !Object.hasOwn(products, old.product) ? 'product_removed' : reasons.get(key) ?? 'no_longer_named';
+    const reason = !Object.hasOwn(products, old.product) ? 'product_removed' : reasons.get(key) ?? silent(old.product);
     left.push(withdrawal(old, old.fixed, reason, now));
   }
   left.sort((a, b) => (keyOf(a) < keyOf(b) ? -1 : 1));

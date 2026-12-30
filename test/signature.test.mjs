@@ -43,7 +43,7 @@ test('a key of another kind is refused, and an error never shows the key', () =>
 // The commands, run in a copy of the repository.
 const root = mkdtempSync(join(tmpdir(), 'advisories-'));
 test.after(() => rmSync(root, { recursive: true, force: true }));
-for (const name of ['src', 'package.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
+for (const name of ['src', 'package.json', 'reading.json', 'refused.json', 'sign.mjs', 'verify.mjs', 'check-freshness.mjs']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name), { recursive: true });
 writeFileSync(join(root, 'products.json'), JSON.stringify({ server: { name: 'Server', repository: 'acme/server', stable_tag: '^v(\\d+\\.\\d+\\.\\d+)$', branches: ['2.1'], cve_names: [['Acme', 'Server']], cpe_products: [] } }));
 mkdirSync(join(root, 'keys'));
 writeFileSync(join(root, 'keys/current.pub.pem'), current.open);
@@ -92,7 +92,9 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
     assert.deepEqual(readFileSync(join(root, 'feed/feed.json.gz')), before);
   }
   prepare(serialize({ generated_at: minutesAgo(1), fixes: [entry] }));
+  writeFileSync(join(out, 'sources.json'), '[]\n');
   assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
+  assert.equal(readFileSync(join(root, 'feed/sources.json'), 'utf8'), '[]\n');
   assert.equal((await run('verify.mjs')).code, 0);
 
   // The current key is stolen: the feed just signed by the backup key stays valid once the stolen one is gone.
@@ -111,6 +113,34 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
   const lost = await run('sign.mjs', [out], { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' });
   assert.notEqual(lost.code, 0);
   assert.match(lost.output, /The feed in place is missing/);
+});
+
+test('what the model read is signed when the reading is on, unless a person took it back', async () => {
+  rmSync(join(root, 'feed'), { recursive: true, force: true });
+  const settings = JSON.parse(readFileSync(join(root, 'reading.json'), 'utf8'));
+  const read = { ...entry, method: 'ai_reading' };
+  const env = { FEED_SIGNING_KEY: current.secret, ACCEPT_VOLUME: 'true' };
+  prepare(serialize({ generated_at: minutesAgo(10), fixes: [read] }));
+  writeFileSync(join(root, 'reading.json'), JSON.stringify({ ...settings, enabled: false }));
+  assert.match((await run('sign.mjs', [out], env)).output, /the reading by a model is off/);
+
+  writeFileSync(join(root, 'reading.json'), JSON.stringify({ ...settings, enabled: true }));
+  writeFileSync(join(out, 'readings.json'), '[]\n');
+  const signed = await run('sign.mjs', [out], env);
+  assert.equal(signed.code, 0, signed.output);
+  assert.equal(readFileSync(join(root, 'feed/readings.json'), 'utf8'), '[]\n');
+
+  prepare(serialize({ generated_at: minutesAgo(5), fixes: [read] }));
+  for (const [refused, problem] of [['[{"cve":"CVE-2026-1000","product":"server","why":"Not this server."}]', /took this entry back/], ['[{"cve":"CVE-2026-1000","product":"server"}]', /refused\.json is not valid/]]) {
+    writeFileSync(join(root, 'refused.json'), refused);
+    assert.match((await run('sign.mjs', [out], env)).output, problem);
+  }
+  writeFileSync(join(root, 'refused.json'), '[]\n');
+  assert.equal((await run('sign.mjs', [out], env)).code, 0);
+
+  rmSync(join(out, 'readings.json'));
+  rmSync(join(root, 'feed'), { recursive: true });
+  for (const name of ['reading.json', 'refused.json']) cpSync(new URL(`../${name}`, import.meta.url), join(root, name));
 });
 
 test('the example of FORMAT.md verifies with its test key only', async () => {
@@ -137,4 +167,12 @@ test('freshness: 0 when recent, 1 after 24 hours, 2 when unreadable or badly sig
   t.after(() => server.close());
   const code = async (name) => (await run('check-freshness.mjs', [`http://127.0.0.1:${server.address().port}/${name}`])).code;
   assert.deepEqual([await code('recent'), await code('old'), await code('foreign'), await code('absent')], [0, 1, 2, 2]);
+
+  // A source that failed is said at once, and counts as an alarm as late as the feed itself.
+  for (const [hours, expected] of [[3, 0], [25, 1]]) {
+    files.set('/sources.json', JSON.stringify([{ product: 'server', since: minutesAgo(hours * 60), why: 'GitHub answered 502\u001b[2J', doubts: {} }]));
+    const { code: exit, output } = await run('check-freshness.mjs', [`http://127.0.0.1:${server.address().port}/recent`]);
+    assert.equal(exit, expected);
+    assert.match(output, new RegExp(`Not read for ${hours}\\.0 hours: server \\(GitHub answered 502\\[2J\\)`));
+  }
 });

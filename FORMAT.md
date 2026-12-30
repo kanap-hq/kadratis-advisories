@@ -67,19 +67,32 @@ An entry of `fixes`:
 |---|---|---|
 | `cve` | `CVE-YYYY-NNNN…`, upper case | The vulnerability |
 | `product` | text, `^[a-z0-9][a-z0-9-]*$` | The product's key in the Kadratis catalog. `products.json` lists the ones the robot reads |
-| `fixed` | array of 1 to 50 versions, ascending | The first fixed release of each branch, at most one per branch |
-| `uncertain_from` | branch key, optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
-| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm`: nobody has reviewed the entry yet. The robot of today writes `confirmed` only. Accept any other value, and read it as `to_confirm` |
-| `method` | text | How the entry was found. Today: `release_notes` |
+| `fixed` | array of 1 to 50 [versions](#versions), none written twice | The first fixed release of each branch. A branch can have several, when each of its release lines has its own fix: the later one counts. Ascending when all of them are digits and dots |
+| `uncertain_from` | branch key, written as a [version](#versions), optional | From this branch on, the robot cannot tell whether the fix is there. See line 5 of the verdicts |
+| `status` | text, `^[a-z_]{1,40}$` | `confirmed`, or `to_confirm` for an entry that is not certain. The robot writes `confirmed` only: what it doubts stays out. Accept any other value, and read it as `to_confirm` |
+| `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` marks what a [language model](README.md#the-reading-by-a-language-model) read, on the advisories of Cisco first. The code checks each of its answers against the vendor's page. |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
-| `source_url` | `https://` address | The vendor's page the quote comes from |
-| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line |
+| `source_url` | `https://` address | The vendor's page the quote comes from: a release on GitHub, a section of a changelog there, or an advisory of Red Hat or of Cisco |
+| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be several passages of the same page, joined by ` […] `: those that name the CVE, the product and the versions. These words belong to the vendor: the license of the data [does not cover them](README.md#license) |
 
-A version in `fixed` is made of digits and dots only (`^\d{1,9}(\.\d{1,9}){0,5}$`). Tag prefixes such as `v`, `release-` or `docker-v` are already removed. Pre-releases are never listed.
-
-`uncertain_from` is written the same way (`13.5`, `25`), and is always a newer branch than the last version of `fixed`. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
+`uncertain_from` is a newer branch (`13.5`, `25`) than the last version of `fixed`, when all of them are digits and dots. The branch may not be open yet: `4.23`, for a source that says nothing of the minor releases to come. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
 
 `quote` comes from outside. It can hold Markdown or HTML markup. Show it as plain text, escaped, and never interpret it.
+
+### Versions
+
+A version, in `fixed` or in `uncertain_from`, has one of two forms:
+
+| Form | Pattern | Examples |
+|---|---|---|
+| Digits and dots | `^\d{1,9}(\.\d{1,9}){0,5}$` | `13.2.9`, `25` |
+| The vendor's own numbering | `^(?=.*\d)(?=.*[^\d.])[A-Za-z0-9](?:[A-Za-z0-9 ._()+-]{0,38}[A-Za-z0-9)])?$` | `15SU5`, `X15.5.20`, `3.3 Patch 12`, `9.4(5a)` |
+
+Any other text, `1..2` or seven numbers for instance, breaks the format.
+
+**A version in the vendor's own numbering is shown as written, and compared [by its last number](#versions-without-a-readable-branch) alone.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, none of its versions is read by branch. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
+
+The robot writes the second form for the products of `products.json` that have `advisories`, and for no other. Elsewhere, it removes tag prefixes such as `v`, `release-` or `docker-v` first, and refuses to sign an entry that kept one: `v13.2.9` would be a valid version of the second form, and would lose its verdict. Pre-releases are never listed.
 
 ## What a reader does with the file
 
@@ -120,11 +133,13 @@ The reader knows the branch of the installed version: it is the version key of i
 
 ### Verdicts
 
+Two readings exist. The table below reads by branch. It needs an entry made of digits and dots only, and a reader that has the branch of the installed version, written with digits and dots. Without one or the other, [the last number](#versions-without-a-readable-branch) decides.
+
 Apply the first line that matches.
 
 | # | Case | Verdict |
 |---|---|---|
-| 1 | The entry is not `confirmed`, the branch or the installed version is unreadable, or the installed version does not belong to the branch | `to_confirm` |
+| 1 | The entry is not `confirmed`, the installed version is unreadable, or it does not belong to the branch | `to_confirm` |
 | 2 | The branch holds a fixed version, and the installed version is lower | `affected` |
 | 3 | The branch holds a fixed version, and the numbers are equal, but the installed version carries a pre-release suffix (`13.2.9-rc.1`) | `to_confirm` |
 | 4 | The branch holds a fixed version, and the installed version is equal or later | `fixed` |
@@ -142,6 +157,21 @@ Notes:
 - An installed version known by its branch only (`13.2`) reads as its first release, `13.2.0`. It is then `affected` when the fix came in a later release of that branch.
 - For line 3, any text after the numbers other than build metadata introduced by `+` counts as a pre-release suffix.
 - The feed adds and clarifies. It never removes a vulnerability that another source keeps on a version: when they disagree, the row stays, marked "to confirm".
+
+### Versions without a readable branch
+
+When a version of `fixed` or `uncertain_from` is in the vendor's own numbering (`15SU5`, `3.3 Patch 12`), or when the reader's catalog gives no branch in dotted numbers for the installed version, the table above does not apply. The last number decides.
+
+- Two versions compare only if they have the same form: the same text once every run of digits is replaced by `#`, ignoring case and repeated spaces.
+- Both hold at least two numbers, or three when a dot comes just before the last one, since `7.4` and `7.6` may be two branches. None is longer than nine digits, and all their numbers are equal except the last one.
+- The installed version is then `affected` when its last number is lower than that of the fixed version, and `fixed` when it is equal or higher. If several fixed versions compare, the highest counts.
+- Dotted fixed versions are compared this way only when the branch is missing or unreadable. Build metadata introduced by `+` in the installed version is then ignored; any other suffix changes the form.
+- If the installed version compares in the same way with `uncertain_from` and is equal or higher, the verdict is `to_confirm`.
+- Anything else is `to_confirm`, as is an entry that is not `confirmed`. This rule never gives `not_concerned`.
+
+Examples: `15SU4` / `15SU5` affected; `15SU6` / `15SU5` fixed; `14SU3` / `14SU6`, `15SU5` affected, fixed in `14SU6`; `7.4.2` / `7.4.3` affected; `7.6` / `7.4`, `7.4.2.1` / `7.4.3`, `7.4.3-rc.1` / `7.4.3`, `15SU3a` / `15SU5`, `3.3` / `3.3 Patch 12`, `21c` / `19c` to confirm.
+
+`example/last-number.json` holds these cases, and others.
 
 ### Example
 
@@ -163,10 +193,10 @@ The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as 
 
 ## What the feed guarantees
 
-- A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own notes for that release name the CVE.
+- A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own page for that release (its notes, its section of the changelog, its advisory) names the CVE. For an advisory read by a language model, no list of releases is at hand: the version is on the page, and no version that the vendor holds as affected reads `fixed` or `not_concerned` against the entry.
 - The CVE record names the product, and does not contradict the entry.
-- No higher version of the same branch came out before a version listed in `fixed`, nor in a higher release line opened in the 30 days that followed, unless the CVE record settles it. This is what makes line 4 safe.
-- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
+- Except for these advisories, no higher version of the same branch came out before a version listed in `fixed`, nor in a higher release line opened in the 30 days that followed, unless the CVE record settles it. This is what makes line 4 safe.
+- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. A source that cannot be read stops nothing: its entries stay, and `uncertain_from` then covers every branch opened since. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
 - In doubt, there is no entry. **A missing entry says nothing about a CVE.**
 
 An entry can grow (a branch gets its fix later), gain or lose `uncertain_from`, or be withdrawn. Every withdrawal, and every `uncertain_from` that goes away, has its reason in `feed/withdrawn.json`, which is there for people: it is not signed, and a reader does not need it.
@@ -184,9 +214,10 @@ The same entry is the same bytes from one pass to the next: one entry per line, 
 | `example/feed.json.gz`, `example/feed.json.gz.sig` | The feed and its signature |
 | `example/test-key.pub.pem` | The public key that verifies it |
 | `example/verdicts.json` | Installed versions and the verdict each one must get |
+| `example/last-number.json` | The same for the reading by the last number, each case with its own `fixed` |
 
 The example is signed with a throwaway key whose private half was destroyed. That key signs nothing else, and a reader must never accept it in production.
 
 ## License
 
-The data are under [CC BY-SA 4.0](LICENSE-DATA): see [License](README.md#license) for what it asks.
+The data are under [CC BY-SA 4.0](LICENSE-DATA), except `quote`, whose words belong to the vendors: see [License](README.md#license).

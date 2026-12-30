@@ -29,8 +29,10 @@ test('a feed that breaks the format is refused, without quoting its text', () =>
   assert.ok(parse(JSON.stringify(good)));
   assert.throws(() => parse(JSON.stringify({ ...good, format: 2 })), /Unknown feed format/);
   for (const change of [
-    { cve: 'cve-2026-1000' }, { product: '../x' }, { fixed: [] }, { fixed: ['v2.1.4'] }, { fixed: ['2.1.4-rc1'] }, { fixed: ['2.1.4', '2.0.9'] }, { fixed: ['2.1.4', '2.1.4'] },
-    { status: 'Sure!' }, { status: null }, { uncertain_from: null }, { uncertain_from: '' }, { uncertain_from: 2.2 }, { uncertain_from: 'v2.2' }, { uncertain_from: '2.1' }, { uncertain_from: '2.0' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
+    { cve: 'cve-2026-1000' }, { product: '../x' }, { fixed: [] }, { fixed: ['2.1.4', '2.0.9'] }, { fixed: ['2.1.4', '2.1.4'] },
+    { fixed: ['1..2'] }, { fixed: ['1.2.3.4.5.6.7'] }, { fixed: ['1234567890'] }, { fixed: [''] }, { fixed: ['Patch'] }, { fixed: ['15SU5\n'] }, { fixed: [' 15SU5'] }, { fixed: ['15\u200bSU5'] }, { fixed: ['<b>15</b>'] },
+    { fixed: [`${'1'.repeat(40)}a`] }, { fixed: ['15SU5', '15SU5'] }, { fixed: ['2.1.4', '15SU5', '15SU5'] }, { fixed: [15] }, { uncertain_from: '15SU\t5' },
+    { status: 'Sure!' }, { status: null }, { uncertain_from: null }, { uncertain_from: '' }, { uncertain_from: 2.2 }, { uncertain_from: '2..2' }, { uncertain_from: '2.1' }, { uncertain_from: '2.0' }, { added_at: 'yesterday' }, { source_url: 'http://github.com/a/b/releases/tag/v1' }, { source_url: 'https://github.com.evil.example/a/b/releases/tag/v1' },
     { source_url: 'https://github.com/a/b/releases/tag/v1"onclick' }, { quote: 'fix CVE-2026-10001' }, { quote: `CVE-2026-1000 ${'x'.repeat(500)}` }, { quote: 'CVE-2026-1000\n::error::SECRET' }, { quote: 'CVE-2026-1000 \u202eSECRET' },
   ]) {
     assert.throws(() => parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], ...change }] })), (error) => /not valid/.test(error.message) && !/SECRET/.test(error.message), JSON.stringify(change));
@@ -40,6 +42,24 @@ test('a feed that breaks the format is refused, without quoting its text', () =>
   // A status of a later robot: the entry stays readable, and clears nothing.
   const [later] = parse(JSON.stringify({ ...good, fixes: [{ ...good.fixes[0], status: 'reviewed' }] })).fixes;
   assert.equal(verdict(later, '2.1', '2.1.4'), 'to_confirm');
+});
+
+test('a version in its vendor\'s own numbering is kept as written, and has no branch', () => {
+  const read = (change) => parse(JSON.stringify({ ...JSON.parse(serialize(feed([entry(1000), entry(1001)]))), fixes: [{ ...entry(1000), ...change }, entry(1001)] })).fixes;
+  // Installed versions of digits and dots, in a branch the reader has: they compare with nothing in such an entry.
+  const verdicts = (fix) => ['2.1', '14', '15', '16', '9'].flatMap((branch) => ['', '.0', '.1.4', '.99']
+    .map((end) => verdict(fix, branch, `${branch}${end}`, { branchReleased: '2024-01-01', generatedAt: T1 })));
+  for (const change of [
+    ...['15SU5', 'X15.5.20', '3.3 Patch 12', '9.4(5a)', '4.3(6.260049)', 'v2.1.4', '2.1.4-rc1'].map((version) => ({ fixed: [version] })),
+    // One is enough, wherever it is, and no order is asked of the list.
+    { fixed: ['2.1.4', '15SU5'] }, { fixed: ['15SU5', '2.1.4'] }, { fixed: ['15SU5', '14SU4', '9.1'] }, { uncertain_from: '15SU5' }, { fixed: ['15SU5'], uncertain_from: '2.0' },
+  ]) {
+    const [fix, other] = read(change);
+    assert.deepEqual(fix, { ...entry(1000), ...change });
+    assert.deepEqual(new Set(verdicts(fix)), new Set(['to_confirm']), JSON.stringify(change));
+    // The entries beside it read as before.
+    assert.deepEqual([verdict(other, '2.1', '2.1.3'), verdict(other, '2.1', '2.1.4')], ['affected', 'fixed']);
+  }
 });
 
 test('added_at stays when an entry grows, leaves or comes back', () => {
@@ -119,6 +139,8 @@ test('an entry is signed only for a product read here, from its own repository, 
   assert.throws(() => checkProducts(source('acme/server/releases/tag/v2.1.5'), products), /not the page of a fixed version/);
   assert.throws(() => checkProducts(source('acme/server/releases/tag/client%2Fv2.1.4'), products), /not the page of a fixed version/);
   assert.throws(() => checkProducts([{ ...entry(1000), status: 'to_confirm' }], products), /does not write/);
+  // Readers accept these and compare them with nothing: a prefix left in place would lose the verdict in silence.
+  for (const change of [{ fixed: ['v2.1.4'] }, { fixed: ['2.1.4', '15SU5'] }, { uncertain_from: 'v2.2' }]) assert.throws(() => checkProducts([{ ...entry(1000), ...change }], products), /digits and dots only/);
 });
 
 test('a version the vendor never released, or a quote it never wrote, stops the pass', () => {

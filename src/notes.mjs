@@ -146,6 +146,9 @@ function sayingOf(text, version, isTitle) {
   };
 }
 
+/** The doubt a line says by itself, whatever stands around it: `hidden_characters`, a wording of `DOUBTS`, or null. */
+export const doubtOf = (line) => (HIDDEN.test(line) ? 'hidden_characters' : wordingIn(DOUBTS, line));
+
 const wordingIn = (doubts, text) => doubts.find(([, wording]) => wording.test(text))?.[0] ?? null;
 
 function doubtInLine(line) {
