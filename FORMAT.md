@@ -73,7 +73,7 @@ An entry of `fixes`:
 | `method` | text, `^[a-z_]{1,40}$` | How the entry was found. Today: `release_notes`, for release notes and changelogs, or `security_advisory`, for the advisories of Red Hat. `ai_reading` marks what a [language model](README.md#the-reading-by-a-language-model) read, on the advisories of Cisco first: the code checks each of its answers against the vendor's page. It is off today, and no entry has it |
 | `added_at` | UTC, to the second | When the pair of CVE and product first entered the feed. It does not move when `fixed` grows, nor when a withdrawn entry comes back |
 | `source_url` | `https://` address | The vendor's page the quote comes from: a release on GitHub, a section of a changelog there, or an advisory of Red Hat or of Cisco |
-| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be several passages of the same page, joined by ` […] `: those that name the CVE, the product and the versions |
+| `quote` | text, 500 characters at most | The passage that names the CVE, copied as written, on one line. It can be several passages of the same page, joined by ` […] `: those that name the CVE, the product and the versions. These words belong to the vendor: the license of the data [does not cover them](README.md#license) |
 
 `uncertain_from` is a newer branch (`13.5`, `25`) than the last version of `fixed`, when all of them are digits and dots. The branch may not be open yet: `4.23`, for a source that says nothing of the minor releases to come. It is absent when no branch is in doubt; `null` or an empty text is malformed. It has been part of format 1 from its first file, so **a reader must honour it**: ignoring it would clear a branch that may lack the fix.
 
@@ -220,4 +220,4 @@ The example is signed with a throwaway key whose private half was destroyed. Tha
 
 ## License
 
-The data are under [CC BY-SA 4.0](LICENSE-DATA): see [License](README.md#license) for what it asks.
+The data are under [CC BY-SA 4.0](LICENSE-DATA), except `quote`, whose words belong to the vendors: see [License](README.md#license).

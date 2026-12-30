@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkAgainstPages, questionsOn, readPages, splitByPages } from '../src/advisories.mjs';
-import { checkContinuity, checkProducts } from '../src/checks.mjs';
+import { checkContinuity, checkProducts, checkVolume, stillRead } from '../src/checks.mjs';
 import { affectedOn, pageOf, readCisco, SINCE } from '../src/cisco.mjs';
 import { whyLifted } from '../src/entries.mjs';
 import { hold } from '../src/failing.mjs';
@@ -172,11 +172,47 @@ test('a page that changes: its entry is asked about first, and leaves with a rea
   assert.deepEqual([kept.entries, kept.failing.map(({ doubts }) => doubts)], [before.fixes, [{}, {}]]);
 });
 
+test('taking the products out of products.json is enough: their entries leave at the next pass, and their words with them', async () => {
+  const first = await passOn(world());
+  const other = { cve: ONE, product: 'server', fixed: ['2.1.4'], status: 'confirmed', method: 'release_notes', source_url: 'https://github.com/acme/server/releases/tag/v2.1.4', quote: `Fix ${ONE}`, added_at: NOW };
+  // More of them than a pass can lose by accident.
+  const many = Array.from({ length: 60 }, (_, i) => ({ ...first.entries[0], cve: `CVE-2026-${20000 + i}`, quote: first.entries[0].quote.replace(ONE, `CVE-2026-${20000 + i}`), added_at: NOW }));
+  const previous = parse(serialize({ generated_at: NOW, fixes: [other, ...many] }));
+  const without = { server: { name: 'Server' } };
+  const later = '2026-12-31T00:00:00Z';
+  const { fixes, withdrawn } = merge({ previous, entries: [other], reasons: new Map(), products: without, withdrawn: [], now: later });
+  const next = parse(serialize({ generated_at: later, fixes }));
+  checkContinuity(previous, next, withdrawn);
+  assert.throws(() => checkVolume(previous, next, false), /60 fixed versions removed/);
+  checkVolume(stillRead(previous, without), next, false);
+  assert.deepEqual([next.fixes.map(({ product }) => product), withdrawn.length, new Set(withdrawn.map(({ reason }) => reason))], [['server'], 60, new Set(['product_removed'])]);
+  assert.doesNotMatch(JSON.stringify(withdrawn), /Secure Gate/);
+  // Nothing is asked about them any more, so nothing of their pages is kept.
+  const reader = readerWith({ readings: first.reader.kept, refused: [], settings, now: later, asked: async () => assert.fail('asked') });
+  const found = await world().read();
+  await readPages({ found: { ...found, pages: [] }, products: {}, reader });
+  assert.deepEqual([first.reader.kept.length > 0, reader.kept], [true, []]);
+});
+
+test('of an advisory, only the words that point at a version are kept: no reason, no paragraph', async () => {
+  const paragraph = FIXED.slice(0, 260);
+  assert.ok(paragraph.length > 200);
+  const { entries, reader } = await passOn(world(), { say: (product) => answer(product.startsWith('Cisco Gate') ? [...GATE, row('10.0.3', 'Cisco Secure Gate Release', paragraph)] : PHONE) });
+  assert.deepEqual(entries.map(({ product }) => product), ['phone']);
+  assert.deepEqual(reader.kept.find(({ product }) => product === 'gate').releases, [...GATE, row('', '', '')]);
+  assert.ok(reader.kept.every((reading) => !('reason' in reading)));
+  // An answer without a version keeps no word of the page.
+  const silent = await passOn(world(), { say: () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ reason: 'x', verdict: 'unclear', releases: GATE }) }] }) });
+  assert.ok(silent.reader.kept.every(({ releases }) => releases.length === 0));
+});
+
 test('the products read this way are all described as they must be', () => {
   const [paged, others] = splitByPages(readProducts());
-  assert.ok(Object.keys(paged).length > 0 && Object.values(others).every((product) => product.stable_tag));
+  // None at all is allowed: that is how this source is given up.
+  assert.ok(Object.values(others).every((product) => product.stable_tag));
   // One page can name several of them: no name is that of two products, but in a list of both.
   const names = Object.entries(paged).flatMap(([key, { name, called }]) => [name, ...called].map((each) => [each, key]));
-  assert.deepEqual(names.filter(([name], i) => names.findIndex(([other]) => other === name) !== i).map(([name]) => name), ['Secure FTD Software Release and Secure FMC']);
+  const shared = names.filter(([name], i) => names.findIndex(([other]) => other === name) !== i).map(([name]) => name);
+  assert.ok(shared.every((name) => name === 'Secure FTD Software Release and Secure FMC'), shared.join(', '));
   assert.equal(quotable(pageOf(documentOf('cisco-sa-gate-Ab1'), 'cisco-sa-gate-Ab1')).startsWith(`${ONE}\n${TWO}\n`), true);
 });

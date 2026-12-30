@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { blocksOf, isBounded } from './cve.mjs';
 import { entryFor } from './entries.mjs';
-import { LEFT_ALONE, oneLine, problemInNotes, READABLE, readInAdvisory } from './evidence.mjs';
+import { LEFT_ALONE, oneLine, problemInNotes, READABLE, readInAdvisory, WORDS_LIMIT } from './evidence.mjs';
 import { whyOf } from './failing.mjs';
 import { CVE_ID, keyOf, PRODUCT_KEY, READING } from './feed.mjs';
 import { each, withRetries } from './github.mjs';
@@ -120,7 +120,7 @@ export function ask({ cve, productKey, product, mentions, history }) {
 
 /** The question on a vendor's advisory: one page, one product, one CVE. `page`: see `pageOf`. `versionsKept` checks the answer. */
 export function askAdvisory({ cve, productKey, product, page: { cves, title, sections } }) {
-  return questionOf(ADVISORY, { cve, product: productKey }, { cve, other_cves: cves.filter((other) => other !== cve), product: [product.name, ...product.called].join(', '), title, advisory: sections.map(oneLine).join('\n') });
+  return questionOf(ADVISORY, { cve, product: productKey, advisory: true }, { cve, other_cves: cves.filter((other) => other !== cve), product: [product.name, ...product.called].join(', '), title, advisory: sections.map(oneLine).join('\n') });
 }
 
 function questionOf(system, named, content) {
@@ -213,10 +213,10 @@ export function versionsKept(answer, page) {
   return { fixed: isComparable({ fixed }) ? fixed.sort(compareVersions) : fixed, left, rows: kept };
 }
 
-/** The passages of an advisory that show the versions kept, as short as they can be: the CVE, the product, the rows. */
+/** The passages of an advisory that show the versions kept, as short as they can be: the CVE, the product once, the rows. */
 function quoteOf(cve, rows) {
   const passages = new Map(rows.flatMap(({ section, name, row }) => [[section * 1e7 + name.at, name.text], [section * 1e7 + row.at, row.text]]));
-  const inOrder = [...passages].sort(([a], [b]) => a - b).map(([, text]) => text);
+  const inOrder = [...new Set([...passages].sort(([a], [b]) => a - b).map(([, text]) => text))];
   const quote = [cve, ...inOrder].join(ELISION);
   return quote.length <= QUOTE_LIMIT ? quote : null;
 }
@@ -249,6 +249,13 @@ export function entryFrom(answer, candidate, record) {
 const TRIES = 3;
 /** After this many failures in a row, the model is out of reach, or the key is: the pass asks nothing more. */
 const IN_A_ROW = 3;
+/**
+ * What is kept of an answer: `feed/readings.json` is public. Of an advisory, only the words that point at a version,
+ * short enough to be quoted: neither the reason, which can repeat the page, nor a longer passage, refused anyway.
+ */
+const keptOf = ({ advisory }, { reason, verdict, releases }) => (advisory
+  ? { verdict, releases: verdict === 'fixed' ? releases.map((release) => (Object.values(release).some((words) => words.length > WORDS_LIMIT) ? { version: '', subject: '', passage: '' } : release)) : [] }
+  : { reason, verdict, releases });
 const digestOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /**
@@ -278,7 +285,7 @@ export function readerWith({ readings, refused, settings, asked, now }) {
     if (!answer) count.failed += 1;
     return {
       fingerprint: fingerprintOf(question, settings), text: digestOf(text), cve, product, model: settings.model, read_at: now,
-      ...(answer ?? { verdict: 'none', releases: [], reason: 'no answer that can be read', tries: (before?.tries ?? 0) + 1 }),
+      ...(answer ? keptOf(question, answer) : { verdict: 'none', releases: [], reason: 'no answer that can be read', tries: (before?.tries ?? 0) + 1 }),
     };
   }
 

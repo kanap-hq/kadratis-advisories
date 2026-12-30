@@ -53,6 +53,9 @@ export function checkContinuity(previous, next, withdrawn) {
   }
 }
 
+/** The feed in place, without the products a person took out of `products.json`: their leaving is no accident. */
+export const stillRead = (previous, products) => previous && { ...previous, fixes: previous.fixes.filter(({ product }) => Object.hasOwn(products, product)) };
+
 /** What changes between two feeds, counted in fixed versions, and the products that lose most of their entries. */
 export function volumeOf(previous, next) {
   const [before, after] = [previous?.fixes ?? [], next.fixes].map((fixes) => new Set(fixes.flatMap((entry) => entry.fixed.map((version) => `${keyOf(entry)} ${version}`))));

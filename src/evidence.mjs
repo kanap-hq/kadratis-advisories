@@ -88,6 +88,8 @@ export function problemInNotes({ version, subject, passage }, { cve, product, me
   return doubt === null || READABLE.has(doubt) ? null : 'wording';
 }
 
+/** The words taken from an advisory, for the version and for the product: a row or a sentence, never a paragraph. */
+export const WORDS_LIMIT = 200;
 /** A mark that sends to a footnote, right after a version: `15.5.5-014*`, `3.4 Patch 7 [2]`. */
 const NOTED = /^\s?(?:[*†‡§]|\[\w{1,2}\])/;
 /** What leaves one version out of an answer, and not the whole of it: nothing says that the model misread. */
@@ -118,7 +120,7 @@ export function problemInAdvisory(release, page) {
 export function readInAdvisory({ version, subject, passage }, { cve, product, sections, affected, others = [] }) {
   const layouts = sections.map(layoutOf);
   const section = passage ? layouts.findIndex(({ text }) => text.includes(passage)) : -1;
-  if (section < 0 || passage.length > QUOTE_LIMIT) return { problem: 'quote' };
+  if (section < 0 || Math.max(passage.length, subject.length) > WORDS_LIMIT) return { problem: 'quote' };
   const { text, breaks } = layouts[section];
   const at = text.indexOf(passage);
   // Twice on the page: nothing says which of the two the model read.

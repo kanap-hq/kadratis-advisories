@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { checkAgainstPages, readPages, splitByPages } from './src/advisories.mjs';
-import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
+import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, stillRead, volumeOf } from './src/checks.mjs';
 import { readCisco } from './src/cisco.mjs';
 import { doubtInNotes, entryFor, whyLifted } from './src/entries.mjs';
 import { PROBLEMS } from './src/evidence.mjs';
@@ -125,7 +125,8 @@ const next = parse(text);
 // Before the checks: a person who accepts an unusual volume has read what it is.
 const count = (items, field) => Object.entries(Object.groupBy(items, (item) => item[field])).map(([name, group]) => `${name} ${group.length}`).sort().join(', ');
 console.log(`Entries: ${next.fixes.length} (previous: ${previous?.fixes.length ?? 0}). Withdrawals written in this pass: ${withdrawn.length - withdrawnBefore.length}.`);
-const volume = volumeOf(previous, next);
+const compared = stillRead(previous, products);
+const volume = volumeOf(compared, next);
 console.log(`Fixed versions: ${volume.added} added, ${volume.removed} removed, ${volume.before} before.`);
 console.log(`By product: ${count(next.fixes, 'product')}`);
 console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason')}`);
@@ -135,7 +136,7 @@ checkAgainstReleases(onReleases, sources);
 checkAgainstPages(onPages, pages.questions);
 checkContinuity(previous, next, withdrawn);
 checkNotes(previous, sources, process.env.ACCEPT_VOLUME === 'true');
-checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
+checkVolume(compared, next, process.env.ACCEPT_VOLUME === 'true');
 // Cisco answers 200 to any address of an advisory. Its data name the page: that is checked when it is read.
 await checkLinks(previous, { fixes: onReleases }, (url) => withRetries(async () => {
   const { status } = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(30_000) });

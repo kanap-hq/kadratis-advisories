@@ -152,7 +152,7 @@ These checks prove that the vendor wrote these words about this version. They do
 
 One page of Cisco can give the versions of several products, and of several CVEs. The model is asked about one product and one CVE at a time, and the code then checks more:
 
-1. **The quote** stands once on the page. Twice, nothing says which of the two the model read.
+1. **The quote** is a row or a sentence, 200 characters at most, and stands once on the page. Twice, nothing says which of the two the model read.
 2. **The product** is named right before the passage, by one of its whole names, and no other product is named in between.
 3. **The CVE**: where a part of the page gives each CVE its own versions, the row stands under the number of this one, or in its column.
 4. **The words**: a hot fix, a version announced for later, the last affected version, a partial fix discard the whole answer.
@@ -202,10 +202,16 @@ To turn it on, in this order:
 A source that could not be read does not fail the pass: the log warns, and `check-freshness.mjs` says since when. The next pass tries again. When it lasts more than a day:
 
 - **A repository changed its name.** Check that it is the same project, then update `products.json`.
-- **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. To give up on it, remove the two products from `products.json` and run the workflow by hand with *accept_volume*: their entries leave the feed with a written reason.
+- **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. To give up on it, [stop reading](#stop-reading-a-product) its two products.
 - **Cisco or the NVD answers 403.** The same as for Red Hat, for the products that have `advisories`.
 - **The model answers 400, 401 or 403.** The key is refused, or its workspace has reached its limit. Look at it in the console of the provider.
 - **A changelog can no longer be read.** Its form has changed. Look at the page, then at `src/changelog.mjs`.
+
+## Stop reading a product
+
+Remove it from `products.json`, on `main`. That is all: at the next pass, its entries leave the feed, each with its reason in `feed/withdrawn.json`, and what the model read of its pages leaves `feed/readings.json`. The limits on unusual volumes do not count them.
+
+To stop quoting Cisco, remove every product that has `"advisories": "cisco"`. The history of the repository, and the copies made by others, keep what was published before.
 
 ## The signing key
 
@@ -225,10 +231,12 @@ It lives in the `publish` environment, and one step of one job reads it.
 ## License
 
 - **The robot** (every file but the ones below): [AGPL v3](LICENSE), like Kadratis.
-- **The data** (`feed/`, `example/` and `products.json`): [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
+- **The data** (`feed/`, `example/` and `products.json`), except the words of the vendors, below: [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
 
-These conditions apply when you share the data: using it inside your company asks for nothing. The passages quoted from release notes belong to their publishers.
+These conditions apply when you share the data: using it inside your company asks for nothing.
+
+**The words of the vendors are not under this license.** The passages in `quote`, and those in `feed/readings.json`, belong to their publishers. They are here as short quotes, and each entry gives the address of its page. This repository gives no right on them: to reuse them, see the conditions of each vendor. An entry without its quote is under CC BY-SA 4.0 as a whole.
 
 The entries of OpenShift and Satellite are drawn from the [Red Hat Security Data](https://security.access.redhat.com/data/), © Red Hat, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each one links to the original advisory. The versions were extracted by this robot; Red Hat has not reviewed them.
 
-The entries of Cisco's products quote its [security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x), © Cisco, in a few short passages, and link to each of them. The versions were extracted by this robot; Cisco has not reviewed them, and its page is the one that counts. This product uses the NVD API but is not endorsed or certified by the NVD.
+The entries of Cisco's products quote its [security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x), © Cisco, and link to each of them: the number of the CVE, the name of the product, and the rows that give the versions, never a paragraph. The versions were extracted by this robot; Cisco has not reviewed them, and its page is the one that counts. This product uses the NVD API but is not endorsed or certified by the NVD.
