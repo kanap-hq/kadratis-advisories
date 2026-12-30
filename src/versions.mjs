@@ -31,8 +31,8 @@ export function compareVersions(a, b) {
 /**
  * The order of two versions written alike: the same text once every run of digits is left out, and the same
  * numbers but the last one, which decides. `15SU4` is before `15SU5`, `3.3 Patch 4` before `3.3 Patch 12`. Null
- * for any other pair (`14SU4` and `15SU5`, `15SU4a` and `15SU5`), with a number over nine digits, and with a single
- * number (`14` and `15`): nothing then says that the branch is the same.
+ * for any other pair (`14SU4` and `15SU5`, `15SU4a` and `15SU5`), with a number over nine digits, and where nothing
+ * says that the branch is the same: a single number (`19c` and `21c`), or two with a dot between them (`7.4` and `7.6`).
  */
 export function compareLastNumber(a, b) {
   const [left, right] = [numbersInText(a), numbersInText(b)];
@@ -41,11 +41,16 @@ export function compareLastNumber(a, b) {
   return left.numbers.every((number, i) => i === last || number === right.numbers[i]) ? left.numbers[last] - right.numbers[last] : null;
 }
 
-/** `15SU5` → `#su#` and [15, 5]. The case and repeated spaces do not count. The NVD escapes some signs (`9.16\(4\)`). */
+/**
+ * `15SU5` → `#su#` and [15, 5]. The case and repeated spaces do not count. The NVD escapes some signs (`9.16\(4\)`).
+ * Null with a number over nine digits, or without enough of them before the last one to name a branch.
+ */
 function numbersInText(raw) {
   const text = String(raw ?? '').replaceAll('\\', '').replace(/\s+/g, ' ').trim().toLowerCase();
   const runs = text.match(/\d+/g) ?? [];
-  return runs.length < 2 || runs.some((run) => run.length > 9) ? null : { form: text.replace(/\d+/g, '#'), numbers: runs.map(Number) };
+  const form = text.replace(/\d+/g, '#');
+  const least = /\.#[^#]*$/.test(form) ? 3 : 2;
+  return runs.length < least || runs.some((run) => run.length > 9) ? null : { form, numbers: runs.map(Number) };
 }
 
 /** Whether `version` starts with `branch`, number by number: `13.2.9` is in `13.2`, not in `13`'s neighbour `1`. */

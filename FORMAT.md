@@ -90,7 +90,7 @@ A version, in `fixed` or in `uncertain_from`, has one of two forms:
 
 Any other text, `1..2` or seven numbers for instance, breaks the format.
 
-**A version in the vendor's own numbering is shown as written, and compared [by its last number](#the-last-number) alone.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, none of its versions is read by branch. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
+**A version in the vendor's own numbering is shown as written, and compared [by its last number](#versions-without-a-readable-branch) alone.** As soon as an entry holds one, in `fixed` or in `uncertain_from`, none of its versions is read by branch. Test this before any comparison: `15SU5` read as a number can clear every version of the product. Such an entry has no order either, so `fixed` and `uncertain_from` can come in any.
 
 The robot writes the second form for the products of `products.json` that have `advisories`, and for no other. Elsewhere, it removes tag prefixes such as `v`, `release-` or `docker-v` first, and refuses to sign an entry that kept one: `v13.2.9` would be a valid version of the second form, and would lose its verdict. Pre-releases are never listed.
 
@@ -133,7 +133,7 @@ The reader knows the branch of the installed version: it is the version key of i
 
 ### Verdicts
 
-Two readings exist. The table below reads by branch. It needs an entry made of digits and dots only, and a reader that has the branch of the installed version, written with digits and dots. Without one or the other, [the last number](#the-last-number) decides.
+Two readings exist. The table below reads by branch. It needs an entry made of digits and dots only, and a reader that has the branch of the installed version, written with digits and dots. Without one or the other, [the last number](#versions-without-a-readable-branch) decides.
 
 Apply the first line that matches.
 
@@ -158,34 +158,20 @@ Notes:
 - For line 3, any text after the numbers other than build metadata introduced by `+` counts as a pre-release suffix.
 - The feed adds and clarifies. It never removes a vulnerability that another source keeps on a version: when they disagree, the row stays, marked "to confirm".
 
-### The last number
+### Versions without a readable branch
 
-This reading serves an entry that holds a version in the vendor's own numbering (`15SU5`), and a reader that has no branch for the installed version, or writes it otherwise (`9.24(x)`). An entry that is not `confirmed` still reads `to_confirm`.
+When a version of `fixed` or `uncertain_from` is in the vendor's own numbering (`15SU5`, `3.3 Patch 12`), or when the reader's catalog gives no branch in dotted numbers for the installed version, the table above does not apply. The last number decides.
 
-An installed version compares with a fixed one when both are written alike:
+- Two versions compare only if they have the same form: the same text once every run of digits is replaced by `#`, ignoring case and repeated spaces.
+- Both hold at least two numbers, or three when a dot comes just before the last one, since `7.4` and `7.6` may be two branches. None is longer than nine digits, and all their numbers are equal except the last one.
+- The installed version is then `affected` when its last number is lower than that of the fixed version, and `fixed` when it is equal or higher. If several fixed versions compare, the highest counts.
+- Dotted fixed versions are compared this way only when the branch is missing or unreadable. Build metadata introduced by `+` in the installed version is then ignored; any other suffix changes the form.
+- If the installed version compares in the same way with `uncertain_from` and is equal or higher, the verdict is `to_confirm`.
+- Anything else is `to_confirm`, as is an entry that is not `confirmed`. This rule never gives `not_concerned`.
 
-- they are the same text once each run of digits is replaced by one sign. The case, the spaces at both ends and repeated spaces do not count;
-- they hold two numbers or more, of nine digits at most;
-- all their numbers are equal, the last one excepted.
+Examples: `15SU4` / `15SU5` affected; `15SU6` / `15SU5` fixed; `14SU3` / `14SU6`, `15SU5` affected, fixed in `14SU6`; `7.4.2` / `7.4.3` affected; `7.6` / `7.4`, `7.4.2.1` / `7.4.3`, `7.4.3-rc.1` / `7.4.3`, `15SU3a` / `15SU5`, `3.3` / `3.3 Patch 12`, `21c` / `19c` to confirm.
 
-The last number then decides: lower, `affected`; equal or higher, `fixed`. Any other pair is `to_confirm`.
-
-| Fixed | Installed | Verdict |
-|---|---|---|
-| `15SU5` | `15SU4` | `affected` |
-| `15SU5` | `15SU6` | `fixed` |
-| `15SU5` | `14SU3`, `15SU4a`, `15` | `to_confirm` |
-| `3.3 Patch 12` | `3.3 Patch 4` | `affected` |
-| `3.3 Patch 12` | `3.3` | `to_confirm` |
-| `7.4.13`, without a branch | `7.4.12` | `affected` |
-| `7.4.13`, without a branch | `7.4.12.1`, `7.6.2` | `to_confirm` |
-
-- When two fixed versions compare with the installed one, the later one counts.
-- An installed version written like `uncertain_from`, and equal to it or later, is `to_confirm`: `7.6` is written like `7.4`, and is another branch.
-- Before a comparison with digits and dots, remove a `+` and what follows it: that is a build of the same release.
-- In an entry that mixes both forms, the versions of digits and dots count only for a reader that has no branch to read.
-
-This reading never answers `not_concerned`. `example/last-number.json` holds these cases, and others.
+`example/last-number.json` holds these cases, and others.
 
 ### Example
 

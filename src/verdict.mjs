@@ -42,14 +42,15 @@ export function verdict(entry, branch, installed, { branchReleased, generatedAt 
  * versions written alike, the later fix counts when two do, and anything else is to confirm.
  */
 function byLastNumber({ fixed, uncertain_from: from }, installed, hasBranch) {
-  // `7.6` is written like `7.4`, and is another branch: from `uncertain_from` on, the robot does not know.
-  if (from !== undefined && (compareLastNumber(installed, from) ?? -1) >= 0) return 'to_confirm';
+  // What follows a `+` is a build of the same release.
+  const release = installed.replace(/\+[^]*$/, '');
+  // From `uncertain_from` on, the robot does not know: a later number that begins alike may lack the fix.
+  if (from !== undefined && [installed, release].some((text) => (compareLastNumber(text, from) ?? -1) >= 0)) return 'to_confirm';
   let decided = null;
   for (const fix of fixed) {
     const dotted = FIXED_VERSION.test(fix);
     if (dotted && hasBranch) continue;
-    // What follows a `+` is a build of the same release.
-    const order = compareLastNumber(dotted ? installed.replace(/\+[^]*$/, '') : installed, fix);
+    const order = compareLastNumber(dotted ? release : installed, fix);
     if (order !== null && (!decided || compareLastNumber(fix, decided.fix) > 0)) decided = { fix, order };
   }
   if (!decided) return 'to_confirm';
