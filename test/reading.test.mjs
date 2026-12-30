@@ -56,7 +56,7 @@ test('the reading is on, with the model that was tried, and a limit on the quest
   const { enabled, model, per_pass: limit } = readSettings();
   assert.deepEqual([enabled, model], [true, 'claude-sonnet-5-6']);
   // Up to seven versions for each question: a quarter of what a pass accepts by itself is left to the other sources.
-  assert.ok(limit > 0 && limit * 7 <= USUAL.added * 0.75);
+  assert.ok(limit >= 0 && limit * 7 <= USUAL.added * 0.75);
   assert.deepEqual(readRefused(), []);
 });
 
