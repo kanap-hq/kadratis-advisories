@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { checkProducts } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
-import { answerIn, askAdvisory, askClaude, checkKey, entryFrom, fingerprintOf, questionFor, READING, readAside, readRefused, readSettings, requestFor } from '../src/reading.mjs';
+import { READING } from '../src/feed.mjs';
+import { answerIn, askAdvisory, askClaude, checkKey, entryFrom, fingerprintOf, questionFor, readAside, readerWith, readRefused, readSettings, requestFor } from '../src/reading.mjs';
 import { askSecret } from '../src/secret.mjs';
 import { costOf, knownAnswers, openQuestions, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
 
@@ -42,9 +43,13 @@ async function pass(response, { notes, cveRecord = record(), refused = [], readi
   const candidate = candidateOf(notes);
   const requests = [];
   const asked = async (request) => { requests.push(request); return typeof response === 'function' ? response(request) : response; };
-  const result = await readAside({ left: [{ candidate, reason: doubtInNotes(candidate.mentions, candidate.history) }], records: new Map([[CVE, cveRecord]]), readings, refused, settings: { ...settings, ...over }, asked, now: NOW });
-  return { ...result, requests };
+  const reader = readerWith({ readings, refused, settings: { ...settings, ...over }, asked, now: NOW });
+  const result = await readAside({ left: [{ candidate, reason: doubtInNotes(candidate.mentions, candidate.history) }], records: new Map([[CVE, cveRecord]]), reader });
+  return { ...result, readings: reader.kept, refused: reader.refused, problems: reader.problems, count: reader.count, outage: reader.outage(), requests };
 }
+
+/** The entries of one candidate, for one answer. */
+const entriesOf = async (candidate, list) => (await readAside({ left: [{ candidate, reason: 'no_fix_wording' }], records: new Map([[CVE, record()]]), reader: readerWith({ readings: [], refused: [], settings, asked: async () => said('fixed', list), now: NOW }) })).entries;
 
 test('the reading is off, and no workflow holds its key', () => {
   assert.equal(readSettings().enabled, false);
@@ -55,7 +60,7 @@ test('the reading is off, and no workflow holds its key', () => {
 test('what the model points at enters once checked, with the vendor\'s own words', async () => {
   const { entries: [entry], readings, count } = await pass(said('fixed', both));
   assert.deepEqual(entry, { cve: CVE, product: 'acme', fixed: ['2.1.9', '2.2.5'], status: 'confirmed', method: READING, source_url: url('2.2.5'), quote: VAGUE });
-  assert.deepEqual(count, { questions: 1, asked: 1, failed: 0 });
+  assert.deepEqual(count, { questions: 1, asked: 1, failed: 0, entries: 1 });
   assert.deepEqual([readings[0].cve, readings[0].verdict, readings[0].model, readings[0].read_at], [CVE, 'fixed', 'claude-opus-5-6', NOW]);
 });
 
@@ -105,8 +110,7 @@ test('the model never overrides the notes, nor the record', async () => {
   // The other rules still apply: a higher version of the branch, out before the fix.
   const candidate = candidateOf();
   candidate.history.dates.set('2.2.6', Date.parse('2026-12-01T00:00:00Z'));
-  const { entries: none } = await readAside({ left: [{ candidate, reason: 'no_fix_wording' }], records: new Map([[CVE, record()]]), readings: [], refused: [], settings, asked: async () => said('fixed', both), now: NOW });
-  assert.deepEqual(none, []);
+  assert.deepEqual(await entriesOf(candidate, both), []);
 });
 
 test('two releases of one branch cannot both be the fix', async () => {
@@ -114,9 +118,8 @@ test('two releases of one branch cannot both be the fix', async () => {
   const all = releases(notes).map((each) => (each.tag === 'v2.2.4' ? { ...each, notes: VAGUE } : each));
   const history = historyOf(product, all, all.map(({ tag }) => tag));
   const candidate = { cve: CVE, productKey: 'acme', product, mentions: mentionsOf(history).get(CVE), history };
-  const read = async (list) => (await readAside({ left: [{ candidate, reason: 'no_fix_wording' }], records: new Map([[CVE, record()]]), readings: [], refused: [], settings, asked: async () => said('fixed', list), now: NOW })).entries;
-  assert.deepEqual((await read([points('2.2.4')]))[0].fixed, ['2.2.4']);
-  assert.deepEqual(await read([points('2.2.4'), points('2.2.5')]), []);
+  assert.deepEqual((await entriesOf(candidate, [points('2.2.4')]))[0].fixed, ['2.2.4']);
+  assert.deepEqual(await entriesOf(candidate, [points('2.2.4'), points('2.2.5')]), []);
 });
 
 test('an instruction in the notes travels as data, and cannot make a version up', async () => {
@@ -134,10 +137,42 @@ test('"not fixed", "unclear", a refusal, a cut answer and a failure leave the CV
   const broken = [{ stop_reason: 'refusal', content: [] }, { ...said('fixed', both), stop_reason: 'max_tokens' }, { ...said('fixed', both), stop_reason: 'schema_enforcement_failed' }, { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"verdict":"fixed"' }] }, { stop_reason: 'end_turn', content: [] }, said('sure', both), said('fixed', [{ version: '2.2.5', passage: VAGUE }]), null];
   for (const response of broken) {
     assert.equal(answerIn(response), null);
-    const { entries, readings, count } = await pass(response);
-    assert.deepEqual([entries.length, readings.length, count.failed], [0, 0, 1]);
+    let { entries, readings, count, outage, requests } = await pass(response);
+    assert.deepEqual([entries.length, readings[0].verdict, count.failed, outage], [0, 'none', 1, null]);
+    // Paid three times, and no more: a page can be refused every time.
+    for (const asked of [1, 1, 0]) {
+      ({ readings, requests } = await pass(response, { readings }));
+      assert.equal(requests.length, asked);
+    }
   }
-  assert.equal((await pass(() => { throw new Error('offline'); })).count.failed, 1);
+  const offline = await pass(() => { throw new Error('offline'); });
+  assert.deepEqual([offline.count.failed, offline.readings, offline.outage], [1, [], 'offline']);
+});
+
+test('a model out of reach: three failures in a row end the questions, and what was read holds', async () => {
+  const question = (n) => ({ cve: `CVE-2026-${n}`, product: 'acme', system: 'Read.', text: `page ${n}` });
+  const list = [1000, 1001, 1002, 1003, 1004].map(question);
+  const run = async (response, over = {}) => {
+    const reader = readerWith({ readings: [], refused: [], settings, asked: async (request) => response(request.messages[0].content), now: NOW, ...over });
+    const uses = [];
+    for (const each of list) uses.push(await reader.read(each, () => ({ entry: each.cve })));
+    return { ...reader, uses };
+  };
+  const down = () => { throw new Error('The model answered 400 (invalid_request_error)'); };
+  const dead = await run(down);
+  assert.deepEqual([dead.count.asked, dead.outage(), dead.uses[4]], [3, 'The model answered 400 (invalid_request_error)', { why: 'not_read_yet' }]);
+  // One answer is enough to say that the model is there.
+  const shaky = await run((text) => (text === 'page 1002' ? said('unclear') : down()));
+  assert.deepEqual([shaky.count.asked, shaky.count.failed, shaky.outage()], [5, 4, null]);
+  // Another model, or another way to ask: on the same text, the answers already there hold until the new ones come.
+  const read = await run(() => said('unclear'));
+  const moved = await run(down, { readings: read.kept, settings: { ...settings, effort: 'low' } });
+  assert.deepEqual([moved.uses.filter(({ entry }) => entry).length, moved.kept, moved.count.asked], [5, read.kept, 3]);
+  const later = await run(() => said('unclear'), { readings: moved.kept, settings: { ...settings, effort: 'low', per_pass: 2 } });
+  assert.deepEqual([later.count.asked, later.uses.filter(({ entry }) => entry).length, later.kept.filter((each) => !read.kept.includes(each)).length], [2, 5, 2]);
+  // Another text is another question.
+  list[0] = { ...list[0], text: 'page 1000, changed' };
+  assert.deepEqual((await run(down, { readings: read.kept })).uses[0], { why: 'not_read_yet' });
 });
 
 test('a page is paid once: the same question is not asked again, a changed page is', async () => {
@@ -177,8 +212,8 @@ test('the request: one model, a fixed form for the answer, the key in its header
   const request = requestFor(question, settings);
   assert.deepEqual([request.model, request.output_config.effort, request.output_config.format.type], ['claude-opus-5-6', 'high', 'json_schema']);
   assert.notEqual(fingerprintOf(question, settings), fingerprintOf(question, { ...settings, effort: 'low' }));
-  const advisory = requestFor(askAdvisory({ cve: CVE, cves: [CVE, 'CVE-2026-1001'], productKey: 'acme', product: { ...product, called: ['Acme SRV'] }, title: 'Acme products', text: 'Fixed\n  releases' }), settings);
-  assert.deepEqual(JSON.parse(advisory.messages[0].content), { cve: CVE, other_cves: ['CVE-2026-1001'], product: 'Acme Server, Acme SRV', title: 'Acme products', advisory: 'Fixed releases' });
+  const advisory = requestFor(askAdvisory({ cve: CVE, productKey: 'acme', product: { ...product, called: ['Acme SRV'] }, page: { cves: [CVE, 'CVE-2026-1001'], title: 'Acme products', sections: ['Summary\n  text', 'Fixed\n  releases'] } }), settings);
+  assert.deepEqual(JSON.parse(advisory.messages[0].content), { cve: CVE, other_cves: ['CVE-2026-1001'], product: 'Acme Server, Acme SRV', title: 'Acme products', advisory: 'Summary text\nFixed releases' });
   assert.notEqual(advisory.system, request.system);
 
   const calls = [];

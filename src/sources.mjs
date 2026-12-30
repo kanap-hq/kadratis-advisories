@@ -1,12 +1,15 @@
 // Where each product's fixes are read, and how. `products.json` says it by the field it gives:
 // `repository` for the releases of one GitHub repository, `changelogs` for one changelog per branch,
-// `errata` for the advisories of Red Hat.
+// `errata` for the advisories of Red Hat, `advisories` for those that a model reads.
 
 import { changelogProblem, readChangelogs, readCveTable, sectionPage } from './changelog.mjs';
-import { errataProblem, heldOpen, nextBranch, readAdvisory, readErrata } from './errata.mjs';
+import { ciscoProblem, isCiscoPage } from './cisco.mjs';
+import { errataProblem, heldOpen, readAdvisory, readErrata } from './errata.mjs';
+import { READING } from './feed.mjs';
 import { readReleases, readTagDates, readTags } from './github.mjs';
 import { readMentions } from './notes.mjs';
 import { namesVersion, versionOfTag } from './tags.mjs';
+import { branchAfter } from './versions.mjs';
 
 /**
  * - `method`: the text of the feed's field;
@@ -18,6 +21,7 @@ import { namesVersion, versionOfTag } from './tags.mjs';
  * - `heldOpen(blocks, lastFixAt)`: for a source whose CVE records give builds of packages, that no version compares
  *   with: whether they still hold a part of the product affected. Without it, the versions are compared;
  * - `pageProblem(product, entry)`: what the source of an entry should be and is not, or null, without the network;
+ * - `anyNumbering`: whether its versions can be in the vendor's own numbering;
  * - `problem(product)`: what is wrong with its description in `products.json`, or null.
  */
 const RELEASES = {
@@ -51,7 +55,8 @@ const ERRATA = {
   method: 'security_advisory',
   oneLine: false,
   heldOpen,
-  nextBranch,
+  // Red Hat's advisories do not say when a branch opened: none that is newer than the last fix is taken as fixed.
+  nextBranch: branchAfter,
   mentions: readAdvisory,
   read: (product) => readErrata(product),
   // The number of an advisory says nothing of its version: `checkAgainstReleases` compares the two, with the network.
@@ -59,7 +64,17 @@ const ERRATA = {
   problem: errataProblem,
 };
 
+/** `advisories.mjs` reads them, and not `read`: their pages have no releases. */
+const ADVISORIES = {
+  method: READING,
+  anyNumbering: true,
+  nextBranch: branchAfter,
+  pageProblem: (product, { source_url: url }) => (isCiscoPage(url) ? null : 'an advisory of Cisco'),
+  problem: ciscoProblem,
+};
+
 export function sourceOf(product) {
+  if (product.advisories) return ADVISORIES;
   if (product.changelogs) return CHANGELOGS;
   return product.errata ? ERRATA : RELEASES;
 }

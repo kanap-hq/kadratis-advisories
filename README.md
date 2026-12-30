@@ -28,11 +28,13 @@ Many CVE records name a product without saying which release brings the fix. The
 | Release notes on GitHub | All but the ones below | A passage that names the CVE and speaks of its repair |
 | Changelogs on GitHub | Amazon Corretto | A row of the table "The following CVEs are addressed in…", in the section of that very version |
 | Red Hat's security advisories | OpenShift Container Platform, Satellite | An advisory whose title names the version of the product, and that lists the CVE among its fixes |
+| Cisco's security advisories | 13 products of Cisco, once the [reading by a language model](#the-reading-by-a-language-model) is on | A row or a sentence that gives the first fixed release of the product, for the CVE |
 
 What these sources do not say:
 
 - **A Red Hat advisory says which version brings the fix. It does not say whether a given server has it.** The feed covers the advisories published since 1 January 2026. It leaves out every CVE for which Red Hat still holds a component of the product affected, unfixed or under investigation, and every advisory whose title gives no version. That is most of them.
 - **Amazon does not name every CVE for every branch.** A branch that no changelog mentions for a CVE is not listed as fixed.
+- **Cisco often gives no version on the page.** It sends the reader to its Software Checker instead, and the CVE stays out. The feed covers the advisories published since 1 July 2026, on their page alone: it does not read that tool.
 
 ## Verify the signature
 
@@ -92,9 +94,10 @@ Both limits come from the full release history of the products read, compared wi
 The same rules apply to every source. These come on top:
 
 - **Changelogs.** The form is read strictly. A CVE named anywhere but in the table stays out. A changelog whose newest section cannot be read, or whose versions or dates are out of order, counts as a source that cannot be read.
+- **Cisco.** The [NVD](https://nvd.nist.gov/) says which advisories exist, and Cisco publishes each of them as a CSAF file, made for programs. A language model reads the text, and the code checks its answer: see [Advisories in free text](#advisories-in-free-text). A CVE that two advisories speak of stays out. Cisco does not say when a branch opened, so an entry made of digits and dots always carries `uncertain_from`. When a page changes, its entry leaves until the new page is read, most often in the same pass.
 - **Red Hat.** Every advisory that Red Hat gives for the CVE and the product must name a version, and must hold the CVE as fixed and nothing else. The CVE stays out when its record, updated after the last advisory, still holds a component affected, or when the record of a later CVE names it: "incomplete fix of CVE-…" says that the first fix was not whole. An advisory says nothing of the minor releases still to come, so the entry always carries `uncertain_from`.
 
-There, the quote is made of two passages of the page: the title that names the version, and the line that names the CVE.
+There, the quote is made of several passages of the page: for Red Hat, the title that names the version, and the line that names the CVE; for Cisco, the CVE, the name of the product, and the rows that give the versions.
 
 ## Run it
 
@@ -112,7 +115,8 @@ To add a product, describe it in `products.json`: its key in the Kadratis catalo
 
 - `repository`: a GitHub repository with release notes;
 - `changelogs`: one repository per branch (`{branch}` in its name), with the branch of git and the file to read. The sections must have the form of Amazon Corretto's;
-- `errata`: Red Hat's advisories. `packages` are the names to ask for, `products` the product in Red Hat's data, `title` the titles that name a version, `since` the first day read.
+- `errata`: Red Hat's advisories. `packages` are the names to ask for, `products` the product in Red Hat's data, `title` the titles that name a version, `since` the first day read;
+- `advisories`: `cisco`. `called` are the other names of the product on the pages. These products need neither pattern nor branches: the versions that Cisco holds as affected take their place.
 
 The versions behind the names of the CVE records must be the vendor's own numbers; a rebuild with its own numbers goes under `other_numbering`.
 
@@ -124,9 +128,9 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 
 **It is off.** `reading.json` says so, no workflow holds a key, and the robot sends no page to anyone. The code is there, tested with simulated answers.
 
-It is meant for the CVEs left out for their wording only, when nothing else gives the fixed versions. On 29 December 2026, without counting Red Hat, there are 72 of them, none later than 2025: it will be worth its cost with vendors who write in free text.
+It is meant for two things: the advisories of Cisco, which speak of versions in free text and in tables of many forms; and the CVEs left out of the release notes for their wording only, when nothing else gives the fixed versions. On 29 December 2026 there are 72 of these, none later than 2025.
 
-One model reads the page, once. It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass:
+One model reads the page, once. It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass. For release notes:
 
 1. **The quote.** The words are on the vendor's page, one after the other, exactly as given, and they name the CVE.
 2. **The version.** The vendor released it, for this product.
@@ -144,9 +148,21 @@ These checks prove that the vendor wrote these words about this version. They do
 [{ "cve": "CVE-2026-1000", "product": "grafana", "why": "The notes speak of a setting, not of a fix." }]
 ```
 
-**Advisories in free text.** The same reading exists for a vendor's security advisory, where one page can give the versions of several products, and of several CVEs (`askAdvisory` and `versionsKept` in `src/reading.mjs`). No product of `products.json` uses it yet. There, the passage must also speak of this very CVE, when the page names others. And a version that has just come out is in no list, so its place is checked instead: in a branch where the vendor lists affected versions of this product, and after all of them. A branch where it lists none is left out, and stays in doubt. A version announced for later, a hot fix, and a version that is not made of numbers and dots are left out.
+### Advisories in free text
 
-The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released.
+One page of Cisco can give the versions of several products, and of several CVEs. The model is asked about one product and one CVE at a time, and the code then checks more:
+
+1. **The quote** stands once on the page. Twice, nothing says which of the two the model read.
+2. **The product** is named right before the passage, by one of its whole names, and no other product is named in between.
+3. **The CVE**: where a part of the page gives each CVE its own versions, the row stands under the number of this one, or in its column.
+4. **The words**: a hot fix, a version announced for later, the last affected version, a partial fix discard the whole answer.
+5. **The version** has just come out, and is in no list. So it is compared with the versions that Cisco holds as affected, on the page and in the CVE record, exactly as a reader of the feed would do. At least one of them must read `affected`, and none can read `fixed`. This also says whether the vendor's own numbering (`15SU5`) can be published: the version of an engine, or a number out of the usual order, does not pass. Such a version is left out alone, and a reader answers "to confirm" there. So is one with a footnote.
+
+The last look, before publication, does the comparison of point 5 again on the whole entry, whatever the branches of the reader.
+
+The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released, or that its page does not give.
+
+**When the model does not answer**, because the key is refused, spent, or the service is down, the entries of the advisories stay as published, `feed/sources.json` keeps the date, and `check-freshness.mjs` fails after a day, as for any source. The answers are kept in `feed/readings.json`: the same text is never paid for twice, and a text that gets no answer is asked about three times at most.
 
 To turn it on, in this order:
 
@@ -176,6 +192,8 @@ A source that could not be read does not fail the pass: the log warns, and `chec
 
 - **A repository changed its name.** Check that it is the same project, then update `products.json`.
 - **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. To give up on it, remove the two products from `products.json` and run the workflow by hand with *accept_volume*: their entries leave the feed with a written reason.
+- **Cisco or the NVD answers 403.** The same as for Red Hat, for the products that have `advisories`.
+- **The model answers 400, 401 or 403.** The key is refused, or its workspace has reached its limit. Look at it in the console of the provider.
 - **A changelog can no longer be read.** Its form has changed. Look at the page, then at `src/changelog.mjs`.
 
 ## The signing key
@@ -201,3 +219,5 @@ It lives in the `publish` environment, and one step of one job reads it.
 These conditions apply when you share the data: using it inside your company asks for nothing. The passages quoted from release notes belong to their publishers.
 
 The entries of OpenShift and Satellite are drawn from the [Red Hat Security Data](https://security.access.redhat.com/data/), © Red Hat, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each one links to the original advisory. The versions were extracted by this robot; Red Hat has not reviewed them.
+
+The entries of Cisco's products quote its [security advisories](https://sec.cloudapps.cisco.com/security/center/publicationListing.x), © Cisco, in a few short passages, and link to each of them. The versions were extracted by this robot; Cisco has not reviewed them, and its page is the one that counts. This product uses the NVD API but is not endorsed or certified by the NVD.

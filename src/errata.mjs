@@ -4,7 +4,7 @@
 // Source: Red Hat Security Data, under CC BY 4.0. Everything read here is data: never print it, never run it.
 
 import { blocksOf, readRecord } from './cve.mjs';
-import { withRetries } from './github.mjs';
+import { each, withRetries } from './github.mjs';
 import { doubtOf, QUOTE_LIMIT } from './notes.mjs';
 import { ELISION } from './quotes.mjs';
 import { numbersOf } from './versions.mjs';
@@ -28,13 +28,6 @@ async function readJson(url) {
     if (!response.ok) throw Object.assign(new Error(`Red Hat answered ${response.status}`), { final: response.status === 403 });
     return response.json();
   });
-}
-
-async function each(items, size, task) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: size }, async () => {
-    while (queue.length > 0) await task(queue.shift());
-  }));
 }
 
 /**
@@ -175,15 +168,6 @@ function statementDoubt(item) {
   if (/CVE-\d{4}-\d/.test(item.replace(NAMED, ''))) return 'partial';
   const doubt = doubtOf(item.replace(/\bcaused by\b/i, ''));
   return doubt && !['workaround', 'conditional'].includes(doubt) ? doubt : null;
-}
-
-/**
- * The branch right after the one of `version`: `4.23` after 4.22.17. Red Hat's advisories do not say when a
- * branch opened, so none that is newer than the last fix is taken as fixed.
- */
-export function nextBranch(version) {
-  const [major, minor] = numbersOf(version);
-  return `${major}.${minor + 1}`;
 }
 
 /** What is wrong with the description of the advisories in `products.json`, or null. */

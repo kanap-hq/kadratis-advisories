@@ -8,14 +8,16 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { blocksOf, isBounded } from './cve.mjs';
 import { entryFor } from './entries.mjs';
-import { oneLine, problemInAdvisory, problemInNotes, READABLE } from './evidence.mjs';
-import { CVE_ID, keyOf, PRODUCT_KEY } from './feed.mjs';
-import { withRetries } from './github.mjs';
-import { branchOf, compareVersions } from './versions.mjs';
+import { LEFT_ALONE, oneLine, problemInNotes, READABLE, readInAdvisory } from './evidence.mjs';
+import { whyOf } from './failing.mjs';
+import { CVE_ID, keyOf, PRODUCT_KEY, READING } from './feed.mjs';
+import { each, withRetries } from './github.mjs';
+import { QUOTE_LIMIT } from './notes.mjs';
+import { ELISION } from './quotes.mjs';
+import { branchAfter, compareVersions, isComparable } from './versions.mjs';
 
-export const READING = 'ai_reading';
 /** Part of the fingerprint: another wording of the question asks everything again. */
-const QUESTION = 2;
+const QUESTION = 3;
 /** Above this many characters, nothing is asked: a page is never cut to fit. */
 const TEXT_LIMIT = 300_000;
 const API = 'https://api.anthropic.com/v1';
@@ -48,7 +50,7 @@ Answer from this text alone, never from what you remember of the vulnerability o
 
 The advisory can speak of several products. Answer for the one you are asked about, under any of its names. An engine, a rule set, an agent or a module that has its own version numbers is another product, even when it runs inside this one.
 
-The advisory can speak of several vulnerabilities. When it gives the same versions for all of them, they are the ones to give. When it gives different versions, give those of the CVE you are asked about; if the text does not say which are its own, the verdict is "unclear".
+The advisory can speak of several vulnerabilities. When it gives the same versions for all of them, they are the ones to give. When it gives different versions, under titles or in columns, give those of the CVE you are asked about; if the text does not say which are its own, the verdict is "unclear".
 
 A version counts when the text gives it as the first one that holds the fix, and when it is out. These are not such versions: a hot fix to ask for, a version announced with a date to come, "migrate to a fixed release", a version given as affected.
 
@@ -57,9 +59,9 @@ Give the verdict:
 - "not_fixed": the text says that no version of this product holds the fix.
 - "unclear": anything else, and always when the text sends the reader to a tool or to another page for the versions.
 
-For "fixed", list each version, one for each branch that has one, with:
+For "fixed", list each version. A branch can have several, when each of its release lines gets its own fix. For each, give:
 - "version": exactly as the text writes it.
-- "subject": the words of the text that say which product the passage is about, such as the title of the table: the names alone, copied character by character. Take the closest ones before the passage, and when they are a list of products, the whole list.
+- "subject": the words of the text that say which product the passage is about, such as the title of the table, and not the devices it runs on: the names alone, copied character by character. Take the closest ones before the passage, and when they are a list of products, the whole list.
 - "passage": the words that give this version, copied character by character, 200 characters at most, and long enough to be found only once in the text. In a table, the whole row.
 For the other verdicts, the list is empty.
 
@@ -92,7 +94,7 @@ export function readRefused(file = new URL('../refused.json', import.meta.url)) 
   return refused;
 }
 
-const isRefused = (item, refused) => refused.some((each) => keyOf(each) === keyOf(item));
+export const isRefused = (item, refused) => refused.some((each) => keyOf(each) === keyOf(item));
 
 /** The answers of the previous passes: a page that did not change is never paid twice. */
 export const readReadings = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []);
@@ -116,12 +118,9 @@ export function ask({ cve, productKey, product, mentions, history }) {
   return questionOf(NOTES, { cve, product: productKey }, { cve, product: product.name, releases });
 }
 
-/**
- * The question on a vendor's advisory: one page, one product, one CVE. `cves`: all those of the page. `versionsKept`
- * checks the answer. No product of `products.json` is read this way yet.
- */
-export function askAdvisory({ cve, cves, productKey, product, title, text }) {
-  return questionOf(ADVISORY, { cve, product: productKey }, { cve, other_cves: cves.filter((other) => other !== cve), product: [product.name, ...(product.called ?? [])].join(', '), title, advisory: oneLine(text) });
+/** The question on a vendor's advisory: one page, one product, one CVE. `page`: see `pageOf`. `versionsKept` checks the answer. */
+export function askAdvisory({ cve, productKey, product, page: { cves, title, sections } }) {
+  return questionOf(ADVISORY, { cve, product: productKey }, { cve, other_cves: cves.filter((other) => other !== cve), product: [product.name, ...product.called].join(', '), title, advisory: sections.map(oneLine).join('\n') });
 }
 
 function questionOf(system, named, content) {
@@ -151,7 +150,7 @@ async function call(path, key, options, attempts) {
     if (!response.ok) {
       // The kind of error only: nothing else of the response reaches the log.
       const { error } = await response.json().catch(() => ({}));
-      const kind = /^[a-z_]{1,60}$/.test(error?.type) ? ` (${error.type})` : '';
+      const kind = /^[a-z_]{1,60}$/.test(error?.type ?? '') ? ` (${error.type})` : '';
       const after = Number(response.headers.get('retry-after')) * 1000;
       throw Object.assign(new Error(`The model answered ${response.status}${kind}`), { final: response.status < 500 && response.status !== 429, after: after > 0 && after <= 120_000 ? after : undefined });
     }
@@ -197,18 +196,44 @@ export function mentionsKept(answer, candidate) {
 }
 
 /**
- * The versions that an advisory gives, checked the same way: `{ fixed, unlisted }`, or `{ problem }`. `page`: see
- * `problemInAdvisory`. `unlisted`: the versions of a branch that nothing confirms. They are left out alone, and
- * whoever writes the entry must keep a doubt on their branches.
+ * The versions that an advisory gives, checked the same way: `{ fixed, left, rows }`, or `{ problem }`. `page`: see
+ * `problemInAdvisory`. `left`: what is left out alone, version → why. A reader answers "to confirm" there.
  */
 export function versionsKept(answer, page) {
-  const read = answer.releases.map((release) => ({ version: release.version, problem: problemInAdvisory(release, page) }));
-  const wrong = read.find(({ problem }) => problem && problem !== 'unlisted');
+  const read = answer.releases.map((release) => ({ version: release.version, ...readInAdvisory(release, page) }));
+  const wrong = read.find(({ problem }) => problem && !LEFT_ALONE.has(problem));
   if (wrong) return { problem: wrong.problem };
-  const [fixed, unlisted] = [null, 'unlisted'].map((state) => read.filter(({ problem }) => problem === state).map(({ version }) => version).sort(compareVersions));
-  if (fixed.length === 0) return { problem: 'unlisted' };
-  const branches = new Set(fixed.map((version) => branchOf(version, page.product.branches)));
-  return branches.size === fixed.length ? { fixed, unlisted } : { problem: 'incomplete' };
+  const left = Object.fromEntries(read.filter(({ problem }) => problem).map(({ version, problem }) => [version, problem]));
+  // In doubt in one row, a version is in doubt in the others.
+  let kept = read.filter(({ version }) => !Object.hasOwn(left, version));
+  // `17.18.4, 17.18.4a`: next to digits and dots, a version written otherwise would take the branches away from all.
+  if (kept.some(({ version }) => isComparable({ fixed: [version] }))) kept = kept.filter(({ version }) => isComparable({ fixed: [version] }));
+  if (kept.length === 0) return { problem: Object.values(left)[0] };
+  const fixed = [...new Set(kept.map(({ version }) => version))];
+  return { fixed: isComparable({ fixed }) ? fixed.sort(compareVersions) : fixed, left, rows: kept };
+}
+
+/** The passages of an advisory that show the versions kept, as short as they can be: the CVE, the product, the rows. */
+function quoteOf(cve, rows) {
+  const passages = new Map(rows.flatMap(({ section, name, row }) => [[section * 1e7 + name.at, name.text], [section * 1e7 + row.at, row.text]]));
+  const inOrder = [...passages].sort(([a], [b]) => a - b).map(([, text]) => text);
+  const quote = [cve, ...inOrder].join(ELISION);
+  return quote.length <= QUOTE_LIMIT ? quote : null;
+}
+
+/** The text a quote of an advisory comes from: the numbers of its CVEs, that the page gives at its top, then its parts. */
+export const quotable = ({ cves, sections }) => [...cves, ...sections].map(oneLine).join('\n');
+
+/** The entry that `answer` gives on an advisory: `{ entry, left }`, `{ problem }`, or `{}`. */
+export function entryFromPage(answer, { cve, productKey, product, page, affected, others }) {
+  if (answer?.verdict !== 'fixed' || answer.releases.length === 0) return {};
+  const { fixed, left, rows, problem } = versionsKept(answer, { cve, product, sections: page.sections, affected, others });
+  if (problem) return { problem };
+  const quote = quoteOf(cve, rows);
+  if (!quote) return { problem: 'quote' };
+  const entry = { cve, product: productKey, fixed, status: 'confirmed', method: READING, source_url: page.url, quote };
+  // Cisco does not say when a branch opened, nor whether the next one has the fix.
+  return { entry: isComparable(entry) ? { ...entry, uncertain_from: branchAfter(fixed.at(-1)) } : entry, left };
 }
 
 /** The entry that `answer` gives, by the same rules as any other: `{ entry, cleared }`, `{ problem }`, or `{}`. */
@@ -220,41 +245,84 @@ export function entryFrom(answer, candidate, record) {
   return entry ? { entry: { ...entry, method: READING }, cleared } : {};
 }
 
+/** How many times a question that gets no answer is paid for: a page can be refused every time. */
+const TRIES = 3;
+/** After this many failures in a row, the model is out of reach, or the key is: the pass asks nothing more. */
+const IN_A_ROW = 3;
+const digestOf = (text) => createHash('sha256').update(text).digest('hex');
+
 /**
- * Reads what was left aside: `{ entries, cleared, refused, readings, count, problems }`. `asked`: one function,
- * from a request to the model's response. A reading that fails leaves its CVE aside, and the pass goes on: the
- * feed does not depend on it. `problems`: how many answers each check discarded.
+ * Asks the model, `per_pass` questions at most, and never twice the same one. `asked`: one function, from a request
+ * to the model's response. `readings`: the answers of the previous passes. Those still of use are in `kept`.
+ * `outage()`: why the model could not be reached at all in this pass, or null.
  */
-export async function readAside({ left, records, readings, refused, settings, asked, now }) {
+export function readerWith({ readings, refused, settings, asked, now }) {
   const held = new Map(readings.map((reading) => [reading.fingerprint, reading]));
-  const [entries, kept, takenBack, cleared, problems] = [[], [], [], new Map(), {}];
-  const count = { questions: 0, asked: 0, failed: 0 };
-  for (const { candidate, reason } of left) {
-    const record = records.get(candidate.cve) ?? null;
-    const question = questionFor(candidate, reason, record);
-    if (!question) continue;
+  const [kept, taken, problems] = [[], [], {}];
+  const count = { questions: 0, asked: 0, failed: 0, entries: 0 };
+  const line = { answered: 0, down: 0, why: null };
+
+  async function ask(question, before) {
+    const { cve, product, text } = question;
+    let response;
+    count.asked += 1;
+    try {
+      response = await asked(requestFor(question, settings));
+    } catch (error) {
+      Object.assign(line, { down: line.down + 1, why: whyOf(error) });
+      count.failed += 1;
+      return before;
+    }
+    Object.assign(line, { down: 0, answered: line.answered + 1 });
+    const answer = answerIn(response);
+    if (!answer) count.failed += 1;
+    return {
+      fingerprint: fingerprintOf(question, settings), text: digestOf(text), cve, product, model: settings.model, read_at: now,
+      ...(answer ?? { verdict: 'none', releases: [], reason: 'no answer that can be read', tries: (before?.tries ?? 0) + 1 }),
+    };
+  }
+
+  /**
+   * What `use` makes of the answer to `question`: an entry, with what goes with it, or why there is none. A reading
+   * that fails leaves its CVE aside, and the pass goes on: the feed does not depend on it.
+   */
+  async function read(question, use) {
     if (isRefused(question, refused)) {
-      takenBack.push(keyOf(question));
-      continue;
+      taken.push(keyOf(question));
+      return { why: 'taken_back' };
     }
     count.questions += 1;
-    const fingerprint = fingerprintOf(question, settings);
-    let reading = held.get(fingerprint);
-    if (!reading && count.asked < settings.per_pass) {
-      count.asked += 1;
-      const answer = answerIn(await asked(requestFor(question, settings)).catch(() => null));
-      if (answer) reading = { fingerprint, cve: question.cve, product: question.product, model: settings.model, read_at: now, ...answer };
-      else count.failed += 1;
-    }
-    if (!reading) continue;
+    let reading = held.get(fingerprintOf(question, settings));
+    if ((!reading || reading.tries < TRIES) && count.asked < settings.per_pass && line.down < IN_A_ROW) reading = await ask(question, reading);
+    // The robot now asks otherwise, or another model: on the same text, what was read holds until it is read again.
+    reading ??= readings.find((each) => keyOf(each) === keyOf(question) && each.text === digestOf(question.text));
+    if (!reading) return { why: 'not_read_yet' };
     kept.push(reading);
-    const { entry, cleared: branches, problem } = entryFrom(reading, candidate, record);
+    const { problem, ...used } = use(reading);
     if (problem) problems[problem] = (problems[problem] ?? 0) + 1;
-    if (!entry) continue;
+    if (used.entry) count.entries += 1;
+    return used.entry ? used : { why: problem ?? reading.verdict };
+  }
+
+  return { read, kept, refused: taken, problems, count, outage: () => (line.answered === 0 ? line.why : null) };
+}
+
+/** How many questions wait for their answer at the same time. */
+export const AT_ONCE = 4;
+
+/** Reads the release notes left aside: `{ entries, cleared }`. */
+export async function readAside({ left, records, reader }) {
+  const [entries, cleared] = [[], new Map()];
+  await each(left, AT_ONCE, async ({ candidate, reason }) => {
+    const record = records.get(candidate.cve) ?? null;
+    const question = questionFor(candidate, reason, record);
+    if (!question) return;
+    const { entry, cleared: branches } = await reader.read(question, (answer) => entryFrom(answer, candidate, record));
+    if (!entry) return;
     entries.push(entry);
     cleared.set(keyOf(entry), branches);
-  }
-  return { entries, cleared, refused: takenBack, readings: kept, count, problems };
+  });
+  return { entries, cleared };
 }
 
 /** What an entry read by the model must respect right before signing, or null. */

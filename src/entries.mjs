@@ -5,7 +5,7 @@ import { blocksOf, isBounded, keepsOpen, leavesOpen, statusInBlock } from './cve
 import { sourceOf } from './sources.mjs';
 import { PRE_RELEASE, versionOfTag } from './tags.mjs';
 import { verdict } from './verdict.mjs';
-import { branchIsNewer, branchOf, compareVersions, numbersOf } from './versions.mjs';
+import { branchIsNewer, branchOf, compareVersions, isComparable, numbersOf } from './versions.mjs';
 
 /**
  * A branch that opens this soon after a fix may have been cut before it, without its notes saying so.
@@ -202,7 +202,9 @@ function settledByRecord(versions, blocks, published) {
  * Null when nothing explains it: the doubt then stays.
  */
 export function whyLifted(from, entry, cleared, history) {
-  if (!branchIsNewer(from, entry.fixed.at(-1))) return 'settled_by_notes';
+  if (isComparable(entry) && !branchIsNewer(from, entry.fixed.at(-1))) return 'settled_by_notes';
+  // An advisory has no history of releases.
+  if (!history) return null;
   if (cleared.includes(from)) return 'settled_by_record';
   return history.opened.has(from) ? null : 'branch_gone';
 }

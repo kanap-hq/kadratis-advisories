@@ -67,6 +67,9 @@ export function nextBranchKey(branch) {
   return [...numbers.slice(0, -1), numbers.at(-1) + 1].join('.');
 }
 
+/** The first branch of two numbers after the one of `version`: `4.23` after 4.22.17. */
+export const branchAfter = (version) => nextBranchKey([...version.split('.'), '0'].slice(0, 2).join('.'));
+
 /**
  * The branch of a version, cut as the catalog cuts the product: the catalog key it starts with, or,
  * for a branch the catalog does not hold yet, as many numbers as the closest key by its first number

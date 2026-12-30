@@ -32,6 +32,14 @@ export async function withRetries(task, { attempts = ATTEMPTS, delay = 2000 } = 
   }
 }
 
+/** Runs `task` on every item, a few at a time. The first failure stops them all. */
+export async function each(items, size, task) {
+  const queue = [...items];
+  await Promise.all(Array.from({ length: size }, async () => {
+    while (queue.length > 0) await task(queue.shift());
+  }));
+}
+
 async function graphql(query, variables, token) {
   const response = await fetch('https://api.github.com/graphql', {
     method: 'POST',

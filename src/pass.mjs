@@ -3,15 +3,8 @@
 import { readRecord } from './cve.mjs';
 import { historyOf, mentionsOf } from './entries.mjs';
 import { whyOf } from './failing.mjs';
+import { each } from './github.mjs';
 import { sourceOf } from './sources.mjs';
-
-/** Runs `task` on every item, a few at a time. The first failure stops them all. */
-export async function each(items, size, task) {
-  const queue = [...items];
-  await Promise.all(Array.from({ length: size }, async () => {
-    while (queue.length > 0) await task(queue.shift());
-  }));
-}
 
 /**
  * `sources`: product key → what its vendor says, `{ product, releases, tags, history, aside }`. `failed`: product

@@ -1,21 +1,23 @@
-// Reads the vendors' release notes and writes the next feed, unsigned, in a folder: node build.mjs <folder>
-// Needs GITHUB_TOKEN (read access to public repositories is enough). Holds no other secret, unless `reading.json`
-// turns the reading by a model on: ANTHROPIC_API_KEY then pays for it.
+// Reads what the vendors publish and writes the next feed, unsigned, in a folder: node build.mjs <folder>
+// Needs GITHUB_TOKEN (read access to public repositories is enough). When `reading.json` turns the reading by a
+// model on, ANTHROPIC_API_KEY pays for it.
 // It prints counts, product keys and CVE numbers only: the text of the notes never reaches the log.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { checkAgainstPages, readPages, splitByPages } from './src/advisories.mjs';
 import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
+import { readCisco } from './src/cisco.mjs';
 import { doubtInNotes, entryFor, whyLifted } from './src/entries.mjs';
 import { PROBLEMS } from './src/evidence.mjs';
-import { hold, readFailing, withoutPrecautions } from './src/failing.mjs';
-import { instant, keyOf, parse, serialize } from './src/feed.mjs';
+import { hold, readFailing, whyOf, withoutPrecautions } from './src/failing.mjs';
+import { instant, keyOf, parse, READING, serialize } from './src/feed.mjs';
 import { withRetries } from './src/github.mjs';
-import { merge } from './src/merge.mjs';
+import { merge, REASONS } from './src/merge.mjs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
-import { askClaude, readAside, readReadings, readRefused, readSettings } from './src/reading.mjs';
+import { askClaude, isRefused, readAside, readerWith, readReadings, readRefused, readSettings } from './src/reading.mjs';
 
 const folder = process.argv[2];
 const token = process.env.GITHUB_TOKEN;
@@ -35,7 +37,8 @@ const failingBefore = readFailing(new URL('feed/sources.json', ROOT));
 const previous = withoutPrecautions(readPrevious(), failingBefore);
 const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
 
-const { sources, failed } = await readSources(products, token);
+const [paged, others] = splitByPages(products);
+const { sources, failed } = await readSources(others, token);
 const candidates = candidatesOf(sources);
 
 // The notes alone already set some aside: their records are not worth a request.
@@ -69,27 +72,53 @@ for (const [key, { aside }] of sources) {
   }
 }
 
-// Off today. What the model points at enters once the code has checked it: the quote, the version, the product.
-let readings = null;
-if (settings.enabled) {
-  const read = await readAside({ left, records, readings: readReadings(new URL('feed/readings.json', ROOT)), refused: readRefused(), settings, asked: (request) => askClaude(request, modelKey), now });
-  entries.push(...read.entries);
-  for (const [key, branches] of read.cleared) cleared.set(key, branches);
-  for (const key of read.refused) reasons.set(key, 'taken_back');
-  readings = read.readings;
-  console.log(`Read by the model: ${read.count.questions} left aside for their wording, ${read.count.asked} asked in this pass, ${read.count.failed} without an answer, ${read.entries.length} entries.`);
-  for (const [problem, number] of Object.entries(read.problems)) console.log(`Discarded for ${PROBLEMS[problem]}: ${number}.`);
+// What the model points at enters once the code has checked it: the quote, the version, the product.
+const refused = readRefused();
+const reader = settings.enabled ? readerWith({ readings: readReadings(new URL('feed/readings.json', ROOT)), refused, settings, asked: (request) => askClaude(request, modelKey), now }) : null;
+const pages = { entries: [], aside: [], questions: [] };
+if (reader) {
+  let found = null;
+  try {
+    found = await readCisco(paged, Date.parse(now));
+  } catch (error) {
+    for (const key of Object.keys(paged)) failed.set(key, whyOf(error));
+  }
+  if (found) {
+    checkRecords(previous && { fixes: previous.fixes.filter(({ product }) => Object.hasOwn(paged, product)) }, found.records);
+    Object.assign(pages, await readPages({ found, products: paged, reader, published: new Set(previous?.fixes.map(keyOf)) }));
+  }
+  const notes = await readAside({ left, records, reader });
+  entries.push(...notes.entries);
+  for (const [key, branches] of notes.cleared) cleared.set(key, branches);
+  // Nobody answers for these pages: as when Cisco does not, what is published stays, and the alarm rings in time.
+  if (reader.outage()) for (const key of Object.keys(paged)) failed.set(key, failed.get(key) ?? reader.outage());
+  else entries.push(...pages.entries);
+  for (const { page, ...item } of pages.aside) {
+    if (Object.hasOwn(REASONS, item.reason)) reasons.set(keyOf(item), item.reason);
+    setAside.push({ ...item, named_in: [page] });
+  }
+  for (const key of reader.refused) reasons.set(key, 'taken_back');
+  const { count, problems } = reader;
+  console.log(`Read by the model: ${count.questions} questions, ${count.asked} asked in this pass, ${count.failed} without an answer, ${count.entries} entries.`);
+  for (const [problem, number] of Object.entries(problems)) console.log(`Discarded for ${PROBLEMS[problem]}: ${number}.`);
 }
 
 // What could not be read stays as it was published.
-const { entries: held, failing } = hold({ previous, failed, before: failingBefore, products, now });
+const { entries: published, failing } = hold({ previous, failed, before: failingBefore, products, now });
+// The switch and `refused.json` count for them too.
+const held = published.filter((entry) => {
+  const reason = entry.method !== READING ? null : !settings.enabled ? 'reading_off' : isRefused(entry, refused) ? 'taken_back' : null;
+  if (reason) reasons.set(keyOf(entry), reason);
+  return !reason;
+});
 entries.push(...held);
+if (!settings.enabled) for (const entry of previous?.fixes ?? []) if (Object.hasOwn(paged, entry.product)) reasons.set(keyOf(entry), 'reading_off');
 for (const { product, since, why } of failing) {
   const line = `${product} could not be read, since ${since}: ${why}. Its ${held.filter((entry) => entry.product === product).length} entries stay.`;
   console.log(process.env.GITHUB_ACTIONS ? `::warning title=A source could not be read::${line}` : line);
 }
 
-const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });
+const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product)?.history) });
 const text = serialize({ generated_at: now, fixes });
 const next = parse(text);
 
@@ -101,11 +130,14 @@ console.log(`Fixed versions: ${volume.added} added, ${volume.removed} removed, $
 console.log(`By product: ${count(next.fixes, 'product')}`);
 console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason')}`);
 
-checkAgainstReleases(next.fixes.filter(({ product }) => !failed.has(product)), sources);
+const [onPages, onReleases] = [true, false].map((paging) => next.fixes.filter(({ product }) => !failed.has(product) && Object.hasOwn(paged, product) === paging));
+checkAgainstReleases(onReleases, sources);
+checkAgainstPages(onPages, pages.questions);
 checkContinuity(previous, next, withdrawn);
 checkNotes(previous, sources, process.env.ACCEPT_VOLUME === 'true');
 checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
-await checkLinks(previous, next, (url) => withRetries(async () => {
+// Cisco answers 200 to any address of an advisory. Its data name the page: that is checked when it is read.
+await checkLinks(previous, { fixes: onReleases }, (url) => withRetries(async () => {
   const { status } = await fetch(url, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(30_000) });
   if (status === 429 || status >= 500) throw new Error(`GitHub answered ${status}`);
   return status;
@@ -116,4 +148,4 @@ writeFileSync(join(resolve(folder), 'feed.json'), text);
 writeFileSync(join(resolve(folder), 'withdrawn.json'), writeWithdrawn(withdrawn));
 writeFileSync(join(resolve(folder), 'sources.json'), writeWithdrawn(failing));
 writeFileSync(join(resolve(folder), 'set-aside.json'), writeWithdrawn(setAside));
-if (readings) writeFileSync(join(resolve(folder), 'readings.json'), writeWithdrawn(readings));
+if (reader) writeFileSync(join(resolve(folder), 'readings.json'), writeWithdrawn(reader.kept.sort((a, b) => (a.fingerprint < b.fingerprint ? -1 : 1))));
