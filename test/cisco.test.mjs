@@ -38,16 +38,16 @@ function documentOf(id, { cves = [ONE, TWO], fixed = FIXED, held = { [ONE]: ['7.
 const recordOf = (cve, { names = ['Cisco Gate Software', 'Cisco Phone Manager'], version = '7.4.6', state = 'PUBLISHED' } = {}) => ({ cveMetadata: { cveId: cve, state }, containers: { cna: { affected: names.map((product) => ({ vendor: 'Cisco', product, versions: [{ version, status: 'affected' }, { version: '7.4.1', status: 'unaffected' }] })) } } });
 
 /** What the NVD, Cisco and CVE.org would answer. */
-function world({ ids = { [ONE]: ['cisco-sa-gate-Ab1'], [TWO]: ['cisco-sa-gate-Ab1'] }, documents = { '2026/cisco-sa-gate-ab1.json': documentOf('cisco-sa-gate-Ab1') }, records = {} } = {}) {
+function world({ ids = { [ONE]: ['cisco-sa-gate-Ab1'], [TWO]: ['cisco-sa-gate-Ab1'] }, documents = { 'cisco-sa-gate-Ab1': documentOf('cisco-sa-gate-Ab1') }, records = {} } = {}) {
   const asked = [];
   const fetchJson = async (url) => {
     asked.push(url);
-    if (!url.includes('nvd.nist.gov')) return documents[url.split('/csaf/')[1]] ?? null;
+    if (!url.includes('nvd.nist.gov')) return documents[/\/([^/]+)\/csaf\/\1\.json$/.exec(url)?.[1]] ?? null;
     const [from, to] = ['pubStartDate', 'pubEndDate'].map((name) => new URL(url).searchParams.get(name));
     const vulnerabilities = Object.entries(ids).filter(() => from <= '2026-12-10' && '2026-12-10' < to).map(([id, list]) => ({ cve: { id, published: '2026-12-10T16:00:00.000', references: [...list.map((each) => ({ url: address(each) })), { url: 'https://other.test/cisco-sa-x' }] } }));
     return { totalResults: vulnerabilities.length, vulnerabilities };
   };
-  return { asked, read: (over = {}) => readCisco(products, Date.parse(NOW), { fetchJson, recordOf: async (cve) => (cve in records ? records[cve] : recordOf(cve)), pause: 0, ...over }) };
+  return { asked, list: fetchJson, read: (over = {}) => readCisco(products, Date.parse(NOW), { fetchJson, recordOf: async (cve) => (cve in records ? records[cve] : recordOf(cve)), pause: 0, ...over }) };
 }
 
 test('the list comes from the NVD, window by window, and each page from the vendor\'s own data', async () => {
@@ -63,7 +63,7 @@ test('the list comes from the NVD, window by window, and each page from the vend
   const windows = asked.filter((url) => url.includes('nvd')).map((url) => ['pubStartDate', 'pubEndDate'].map((name) => new URL(url).searchParams.get(name)));
   assert.deepEqual([windows[0][0], windows.length], [`${SINCE}T00:00:00.000`, 2]);
   assert.ok(windows[0][1] < windows[1][0] && windows[1][1] < NOW);
-  assert.ok(asked.includes('https://www.cisco.com/.well-known/csaf/2026/cisco-sa-gate-ab1.json'));
+  assert.ok(asked.includes('https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory/cisco-sa-gate-Ab1/csaf/cisco-sa-gate-Ab1.json'));
 });
 
 test('an outage of the list or of the pages stops the source, a single wrong address does not', async () => {
@@ -73,13 +73,22 @@ test('an outage of the list or of the pages stops the source, a single wrong add
   assert.equal((await read()).pages.length, 1);
   const ids = Object.fromEntries([1000, 1001, 1002, 1003, 1004].map((n) => [`CVE-2026-${n}`, [`cisco-sa-gone-${n}`]]));
   await assert.rejects(world({ ids }).read(), /no page for 5 of its 5/);
-  await assert.rejects(world({ documents: { '2026/cisco-sa-gate-ab1.json': documentOf('cisco-sa-other-1') } }).read(), /another advisory/);
+  await assert.rejects(world({ documents: { 'cisco-sa-gate-Ab1': documentOf('cisco-sa-other-1') } }).read(), /another advisory/);
   // No product of ours: Cisco is not even asked.
   const stranger = world({ records: Object.fromEntries([ONE, TWO].map((cve) => [cve, recordOf(cve, { names: ['Cisco Lamp'] })])) });
   assert.equal((await stranger.read()).pages.length, 0);
   assert.ok(stranger.asked.every((url) => url.includes('nvd')));
-  // Filed under the year it came out, whatever the year of the CVE.
-  assert.equal((await world({ documents: { '2025/cisco-sa-gate-ab1.json': documentOf('cisco-sa-gate-Ab1') } }).read()).pages.length, 1);
+});
+
+test('Cisco knows who asks, and a refusal stops there', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    asked.push([new URL(url).hostname, headers['user-agent']]);
+    if (!url.includes('nvd')) return new Response('', { status: 403 });
+    return Response.json(await world().list(url));
+  });
+  await assert.rejects(readCisco(products, Date.parse(NOW), { recordOf: async (cve) => recordOf(cve), pause: 0 }), /Cisco answered 403/);
+  assert.deepEqual(asked, [['services.nvd.nist.gov', undefined], ['services.nvd.nist.gov', undefined], ['sec.cloudapps.cisco.com', 'kadratis-advisories']]);
 });
 
 test('one question for each CVE and each product, with the versions held as affected on either side', async () => {
@@ -129,6 +138,36 @@ test('from the pages to the feed: checked entries, in the vendor\'s numbering or
   assert.throws(() => checkProducts([{ ...gate, source_url: 'https://github.com/acme/server/releases/tag/v1' }], products, { settings, refused: [] }), /an advisory of Cisco/);
 });
 
+test('a character lost on the way: the text is the same as with it, and no version near one is published', async () => {
+  const lose = (text) => text.replace(/[^\x00-\x7f]/g, (one) => '\ufffd'.repeat(Buffer.byteLength(one)));
+  const gate = async (fixed, passage = '7.4 7.4.9', subject = GATE[0].subject) => {
+    const [whole, damaged] = await Promise.all([fixed, lose(fixed)].map(async (text) => {
+      const one = world({ documents: { 'cisco-sa-gate-Ab1': documentOf('cisco-sa-gate-Ab1', { fixed: text }) } });
+      const { entries, aside, questions, reader } = await passOn(one, { say: (product) => answer(product.startsWith('Cisco Gate') ? [row('7.4.9', subject, passage), row('10.0.3', 'Cisco Secure Gate Release', '10.0 10.0.3')] : PHONE) });
+      const found = { fixed: entries.find(({ cve, product }) => cve === ONE && product === 'gate')?.fixed, why: aside.find(({ cve, product }) => cve === ONE && product === 'gate')?.reason };
+      return { ...found, sections: questions[0].page.sections, prints: reader.kept.map(({ fingerprint }) => fingerprint).sort() };
+    }));
+    // An answer paid on one of the two texts is good for the other.
+    assert.deepEqual(damaged, whole);
+    return whole.fixed ?? whole.why;
+  };
+  const table = FIXED.replace('10.0.3<sup>1</sup>', '10.0.3');
+  assert.deepEqual(await gate(table), ['7.4.9', '10.0.3']);
+  // Far from the versions: the sentences around the table, and the cell of another branch.
+  assert.deepEqual(await gate(`The \u201cFirst Fixed\u201d release \u2014 see below.\n${table}`), ['7.4.9', '10.0.3']);
+  assert.deepEqual(await gate(table.replace('7.4.9', '7.4.9    7.6  \u2014')), ['7.4.9', '10.0.3']);
+  // In the cell of one of them: \u2264 says the contrary of a fix, \u2020 sends to a footnote, and a quotation mark looks the same once lost.
+  for (const beside of ['\u22647.4.9', '\u2264 7.4.9', '7.4.9\u2020', '7.4.9 \u2020', '\u201c7.4.9\u201d', '\u201c7.4.9', '7.4.9\u201d', '\u2264 Release 7.4.9']) {
+    const text = table.replace('7.4.9', beside);
+    const [before] = beside.split('7.4.9');
+    for (const passage of ['7.4.9', `7.4 ${beside.replace(/[^\x00-\x7f]/g, '\ufffd')}`, ...(before ? [] : ['7.4 7.4.9'])]) assert.deepEqual(await gate(text, passage), ['10.0.3'], `${beside} ${passage}`);
+  }
+  // In the words quoted, for the version or for the product.
+  assert.deepEqual(await gate(`${table}\nThis release isn\u2019t affected: Secure Gate Release 7.4.9.`, 'isn\ufffdt affected: Secure Gate Release 7.4.9', 'Secure Gate Release'), ['10.0.3']);
+  // Nothing else to publish: the CVE stays aside, with its reason.
+  assert.deepEqual(await gate(table.replace('7.4.9', '7.4.9\u2020').replace('10.0.3', '10.0.3\u2020')), 'lost');
+});
+
 test('the last look: the quote, the versions, and no affected version that reads as fixed', async () => {
   const { entries: [gate], questions } = await passOn(world());
   const check = (over, asked = questions) => () => checkAgainstPages([{ ...gate, ...over }], asked);
@@ -154,7 +193,7 @@ test('a page that changes: its entry is asked about first, and leaves with a rea
   assert.deepEqual((await passOn(world(), { readings: first.reader.kept })).order, []);
 
   const later = '2026-12-31T00:00:00Z';
-  const changed = world({ documents: { '2026/cisco-sa-gate-ab1.json': documentOf('cisco-sa-gate-Ab1', { fixed: `${FIXED}\nMore words.` }) } });
+  const changed = world({ documents: { 'cisco-sa-gate-Ab1': documentOf('cisco-sa-gate-Ab1', { fixed: `${FIXED}\nMore words.` }) } });
   const published = new Set(['phone CVE-2026-1000']);
   const waiting = await passOn(changed, { readings: first.reader.kept, published, over: { per_pass: 1 } });
   assert.deepEqual(waiting.order, ['Cisco Phone CVE-2026-1000']);
@@ -162,7 +201,7 @@ test('a page that changes: its entry is asked about first, and leaves with a rea
   assert.deepEqual(withdrawn.map(({ cve, product, reason }) => [cve, product, reason]), [[ONE, 'gate', 'page_changed'], [TWO, 'gate', 'page_changed']]);
 
   // A later fix in another branch: the doubt starts later, with its reason.
-  const more = world({ documents: { '2026/cisco-sa-gate-ab1.json': documentOf('cisco-sa-gate-Ab1', { fixed: FIXED.replace('10.0.3<sup>1</sup>', '10.0.3') }) } });
+  const more = world({ documents: { 'cisco-sa-gate-Ab1': documentOf('cisco-sa-gate-Ab1', { fixed: FIXED.replace('10.0.3<sup>1</sup>', '10.0.3') }) } });
   const say = (product) => answer(product.startsWith('Cisco Gate') ? [...GATE, row('10.0.3', 'Cisco Secure Gate Release', '10.0 10.0.3')] : PHONE);
   const { next } = at((await passOn(more, { say })).entries, before, later);
   assert.deepEqual(next.fixes.filter(({ product, cve }) => product === 'gate' && cve === ONE).map(({ fixed, uncertain_from: from }) => [fixed, from]), [[['7.4.9', '10.0.3'], '10.1']]);

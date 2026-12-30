@@ -5,11 +5,14 @@
 
 import { setTimeout as wait } from 'node:timers/promises';
 import { blocksOf, nameKey, readRecord } from './cve.mjs';
+import { LOST } from './evidence.mjs';
 import { CVE_ID } from './feed.mjs';
 import { each, withRetries } from './github.mjs';
 
 const LIST = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
-const DOCUMENTS = 'https://www.cisco.com/.well-known/csaf';
+/** Where Cisco's own API sends for these files (`csafUrl`). They are on www.cisco.com too, that refuses GitHub's machines. */
+const DOCUMENTS = 'https://sec.cloudapps.cisco.com/security/center/contentjson/CiscoSecurityAdvisory';
+const NAME_GIVEN = { 'user-agent': 'kadratis-advisories' };
 const ADVISORY = /^https:\/\/sec\.cloudapps\.cisco\.com\/security\/center\/content\/CiscoSecurityAdvisory\/(cisco-sa-[A-Za-z0-9_-]+)$/;
 /** The first day read. An older advisory is not: its CVE stays without an entry. */
 export const SINCE = '2026-07-01';
@@ -22,16 +25,16 @@ const ASIDE = new Set(['Vulnerability Policy', 'Exploitation and Public Announce
 /** The JSON at `url`, or null when there is no such page. */
 async function readJson(url) {
   return withRetries(async () => {
-    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    const [who, headers] = url.startsWith(DOCUMENTS) ? ['Cisco', NAME_GIVEN] : ['The NVD', {}];
+    const response = await fetch(url, { headers, signal: AbortSignal.timeout(60_000) });
     if (response.status === 404) return null;
-    const who = new URL(url).hostname === new URL(LIST).hostname ? 'The NVD' : 'Cisco';
     // A refusal is not an outage: asking again at once would only make it last.
     if (!response.ok) throw Object.assign(new Error(`${who} answered ${response.status}`), { final: response.status === 403 });
     return response.json();
   }, { delay: 6000 });
 }
 
-/** CVE → the advisories of Cisco that the NVD links it to, with the year each can be filed under. */
+/** CVE → the advisories of Cisco that the NVD links it to. */
 async function readList(now, fetchJson, pause) {
   const advisories = new Map();
   for (let from = Date.parse(SINCE); from < now; from += WINDOW) {
@@ -40,9 +43,9 @@ async function readList(now, fetchJson, pause) {
     const list = await fetchJson(`${LIST}?keywordSearch=Cisco&pubStartDate=${day(from)}&pubEndDate=${day(Math.min(from + WINDOW, now) - 1)}`);
     // One page holds 2,000 CVEs, ten times what Cisco publishes in this time.
     if (!Array.isArray(list?.vulnerabilities) || list.vulnerabilities.length !== list.totalResults) throw new Error('The NVD did not give its whole list');
-    for (const { cve: { id: cve, published, references } } of list.vulnerabilities) {
+    for (const { cve: { id: cve, references } } of list.vulnerabilities) {
       const ids = (references ?? []).map(({ url }) => ADVISORY.exec(url)?.[1]).filter(Boolean);
-      if (CVE_ID.test(cve) && ids.length > 0) advisories.set(cve, { ids: new Set(ids), year: Number(String(published).slice(0, 4)) });
+      if (CVE_ID.test(cve) && ids.length > 0) advisories.set(cve, new Set(ids));
     }
   }
   if (advisories.size === 0) throw new Error('The NVD lists no advisory of Cisco');
@@ -57,18 +60,15 @@ export async function readCisco(products, now, { fetchJson = readJson, recordOf 
   const listed = await readList(now, fetchJson, pause);
   const records = new Map();
   await each(listed.keys(), 12, async (cve) => records.set(cve, await recordOf(cve)));
-  const wanted = new Map();
-  for (const [cve, { ids, year }] of listed) {
+  const wanted = new Set();
+  for (const [cve, ids] of listed) {
     const record = records.get(cve);
-    if (record?.containers && Object.values(products).some((product) => blocksOf(record, product).length > 0)) for (const id of ids) wanted.set(id, year);
+    if (record?.containers && Object.values(products).some((product) => blocksOf(record, product).length > 0)) for (const id of ids) wanted.add(id);
   }
   const pages = [];
-  await each(wanted, 3, async ([id, year]) => {
-    // An advisory keeps the address of the year it came out, and gets new CVEs later.
-    for (const filed of [year, year - 1]) {
-      const document = await fetchJson(`${DOCUMENTS}/${filed}/${id.toLowerCase()}.json`);
-      if (document) return pages.push(pageOf(document, id));
-    }
+  await each(wanted, 3, async (id) => {
+    const document = await fetchJson(`${DOCUMENTS}/${id}/csaf/${id}.json`);
+    if (document) pages.push(pageOf(document, id));
   });
   // One address that leads nowhere is a mistake in a CVE record. Many are an outage.
   const missing = wanted.size - pages.length;
@@ -78,8 +78,12 @@ export async function readCisco(products, now, { fetchJson = readJson, recordOf 
   return { pages, records };
 }
 
-/** Text as the page shows it: without the addresses of its links, and with the mark of a footnote set apart, `[1]`. */
-const shown = (text) => String(text ?? '').replace(/ ?\["[^"\]]*"\]/g, '').replace(/\(?<sup>\s*(.*?)\s*<\/sup>\)?(\S?)/g, (_, mark, next) => ` [${mark}]${next && ` ${next}`}`);
+/**
+ * Text as the page shows it: without the addresses of its links, and with the mark of a footnote set apart, `[1]`.
+ * This address loses the characters outside ASCII, and gives U+FFFD two or three times for each. All of them become
+ * `LOST`, whether they were lost or not: the text, and what was read of it, stay the same the day Cisco mends its files.
+ */
+const shown = (text) => String(text ?? '').replace(/[^\x00-\x7f]+/g, LOST).replace(/ ?\["[^"\]]*"\]/g, '').replace(/\(?<sup>\s*(.*?)\s*<\/sup>\)?(\S?)/g, (_, mark, next) => ` [${mark}]${next && ` ${next}`}`);
 
 /**
  * One advisory: `{ id, url, title, publishedAt, cves, sections, held }`. `sections`: its parts that can speak of

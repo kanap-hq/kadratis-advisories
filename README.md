@@ -95,7 +95,7 @@ Both limits come from the full release history of the products read, compared wi
 The same rules apply to every source. These come on top:
 
 - **Changelogs.** The form is read strictly. A CVE named anywhere but in the table stays out. A changelog whose newest section cannot be read, or whose versions or dates are out of order, counts as a source that cannot be read.
-- **Cisco.** The [NVD](https://nvd.nist.gov/) says which advisories exist, and Cisco publishes each of them as a CSAF file, made for programs. A language model reads the text, and the code checks its answer: see [Advisories in free text](#advisories-in-free-text). A CVE that two advisories speak of stays out. Cisco does not say when a branch opened, so an entry made of digits and dots always carries `uncertain_from`. When a page changes, its entry leaves until the new page is read, most often in the same pass.
+- **Cisco.** The [NVD](https://nvd.nist.gov/) says which advisories exist, and Cisco publishes each of them as a CSAF file, made for programs. The robot reads them on `sec.cloudapps.cisco.com`, under the name `kadratis-advisories`: it is the address that Cisco's own API gives as `csafUrl`. `www.cisco.com` has the same files, but refuses the machines of GitHub. A language model reads the text, and the code checks its answer: see [Advisories in free text](#advisories-in-free-text). A CVE that two advisories speak of stays out. Cisco does not say when a branch opened, so an entry made of digits and dots always carries `uncertain_from`. When a page changes, its entry leaves until the new page is read, most often in the same pass.
 - **Red Hat.** Every advisory that Red Hat gives for the CVE and the product must name a version, and must hold the CVE as fixed and nothing else. The CVE stays out when its record, updated after the last advisory, still holds a component affected, or when the record of a later CVE names it: "incomplete fix of CVE-…" says that the first fix was not whole. An advisory says nothing of the minor releases still to come, so the entry always carries `uncertain_from`.
 
 There, the quote is made of several passages of the page: for Red Hat, the title that names the version, and the line that names the CVE; for Cisco, the CVE, the name of the product, and the rows that give the versions.
@@ -156,6 +156,7 @@ One page of Cisco can give the versions of several products, and of several CVEs
 3. **The CVE**: where a part of the page gives each CVE its own versions, the row stands under the number of this one, or in its column.
 4. **The words**: a hot fix, a version announced for later, the last affected version, a partial fix discard the whole answer.
 5. **The version** has just come out, and is in no list. So it is compared with the versions that Cisco holds as affected, on the page and in the CVE record, exactly as a reader of the feed would do. At least one of them must read `affected`, and none can read `fixed`. This also says whether the vendor's own numbering (`15SU5`) can be published: the version of an engine, or a number out of the usual order, does not pass. Such a version is left out alone, and a reader answers "to confirm" there. So is one with a footnote.
+6. **The lost characters.** Cisco's files lose every character outside ASCII: quotation marks and dashes, but `≤` or `†` would be lost as well, and nothing tells them apart any more. A version with one of them in its cell, or in its quote, is left out alone too.
 
 The last look, before publication, does the comparison of point 5 again on the whole entry, whatever the branches of the reader.
 
@@ -197,7 +198,7 @@ Real pages hold few traps, and a model that always answers "fixed" would shine w
 
 The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
 
-On 2026-12-30, Claude Sonnet 5.6 let no wrong version out of the 121 questions: of the 50 CVEs of release notes, 43 were right, 6 silent and 1 late; of the 41 questions on advisories, 40 were right and 1 silent, its wrong answer kept out by the checks; the 30 traps were right.
+On 2026-12-30, Claude Sonnet 5.6 let no wrong version out of the 121 questions: of the 50 CVEs of release notes, 43 were right, 6 silent and 1 late; of the 41 questions on advisories, 40 were right and 1 silent, its wrong answer kept out by the checks; the 30 traps were right. The advisories came from `www.cisco.com` then, with every character in place. The same answers, checked again on the text as it is read now, give the same versions; the model itself has not been tried on a text with lost characters.
 
 ## When a pass fails
 

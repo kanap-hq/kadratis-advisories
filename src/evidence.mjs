@@ -15,6 +15,7 @@ export const PROBLEMS = {
   unlisted: 'a version that no affected version of this product compares with',
   overtaken: 'a version that readers would put before one that is affected',
   noted: 'a version with a footnote',
+  lost: 'a passage, or a cell of the page, with a character that the file has lost',
   product: 'a passage on something else than the product',
   cve: 'a passage on another vulnerability',
   numbering: 'a text that is not a version',
@@ -92,8 +93,10 @@ export function problemInNotes({ version, subject, passage }, { cve, product, me
 export const WORDS_LIMIT = 200;
 /** A mark that sends to a footnote, right after a version: `15.5.5-014*`, `3.4 Patch 7 [2]`. */
 const NOTED = /^\s?(?:[*†‡§]|\[\w{1,2}\])/;
+/** Stands for the characters that did not reach us. Near a version, it can be `≤` or `†` as well as a quotation mark. */
+export const LOST = '\ufffd';
 /** What leaves one version out of an answer, and not the whole of it: nothing says that the model misread. */
-export const LEFT_ALONE = new Set(['unlisted', 'overtaken', 'noted']);
+export const LEFT_ALONE = new Set(['unlisted', 'overtaken', 'noted', 'lost']);
 
 /**
  * What readers would say of `installed`, were `version` the only fix: with the branch of their catalog, two numbers
@@ -159,6 +162,7 @@ export function readInAdvisory({ version, subject, passage }, { cve, product, se
   if (!said.has('affected')) return { problem: 'unlisted' };
   // In its cell: the footnote itself can start right below, `3.5 Patch 4`, then `*The last one supported`.
   if (whole.some((place) => NOTED.test(text.slice(place + version.length, breaks.find((each) => each > place) ?? text.length)))) return { problem: 'noted' };
+  if ([passage, name.text, aside, ...whole.map((place) => text.slice(...cellAt(place)))].some((words) => words.includes(LOST))) return { problem: 'lost' };
   return { section, name: { at: name.at, text: name.text.trim() }, row: { at, text: passage } };
 }
 

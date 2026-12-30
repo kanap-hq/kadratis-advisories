@@ -166,5 +166,5 @@ test('a product is known by its whole name', () => {
 });
 
 test('every problem has its words', () => {
-  for (const key of ['quote', 'version', 'unlisted', 'product', 'cve', 'numbering', 'wording', 'incomplete', 'overtaken', 'noted']) assert.ok(PROBLEMS[key]);
+  for (const key of ['quote', 'version', 'unlisted', 'product', 'cve', 'numbering', 'wording', 'incomplete', 'overtaken', 'noted', 'lost']) assert.ok(PROBLEMS[key]);
 });
