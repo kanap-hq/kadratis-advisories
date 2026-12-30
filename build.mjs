@@ -17,7 +17,7 @@ import { merge, REASONS } from './src/merge.mjs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readPrevious, readWithdrawn, ROOT, writeWithdrawn } from './src/place.mjs';
 import { readProducts } from './src/products.mjs';
-import { askClaude, isRefused, readAside, readerWith, readReadings, readRefused, readSettings } from './src/reading.mjs';
+import { askClaude, isRefused, readAside, readerWith, readLocal, readReadings, readRefused, readSettings } from './src/reading.mjs';
 
 const folder = process.argv[2];
 const token = process.env.GITHUB_TOKEN;
@@ -74,7 +74,7 @@ for (const [key, { aside }] of sources) {
 
 // What the model points at enters once the code has checked it: the quote, the version, the product.
 const refused = readRefused();
-const reader = settings.enabled ? readerWith({ readings: readReadings(new URL('feed/readings.json', ROOT)), refused, settings, asked: (request) => askClaude(request, modelKey), now }) : null;
+const reader = settings.enabled ? readerWith({ readings: readReadings(new URL('feed/readings.json', ROOT)), local: readLocal(), refused, settings, asked: (request) => askClaude(request, modelKey), now }) : null;
 const pages = { entries: [], aside: [], questions: [] };
 if (reader) {
   let found = null;
@@ -97,9 +97,12 @@ if (reader) {
     if (Object.hasOwn(REASONS, item.reason)) reasons.set(keyOf(item), item.reason);
     setAside.push({ ...item, named_in: [page] });
   }
+  for (const key of reader.apart) reasons.set(key, 'readings_disagree');
   for (const key of reader.refused) reasons.set(key, 'taken_back');
-  const { count, problems } = reader;
+  const { count, both, problems } = reader;
   console.log(`Read by the model: ${count.questions} questions, ${count.asked} asked in this pass, ${count.failed} without an answer, ${count.entries} entries.`);
+  console.log(`Answered by the local model: ${both.local}. Where both have read: ${both.agreed} agreed, ${both.alone} with one of them silent, ${both.apart} different.`);
+  for (const key of reader.apart) console.log(`Two different answers, so nothing enters: ${key}.`);
   for (const [problem, number] of Object.entries(problems)) console.log(`Discarded for ${PROBLEMS[problem]}: ${number}.`);
 }
 

@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { blocksOf, isBounded } from './cve.mjs';
 import { entryFor } from './entries.mjs';
 import { LEFT_ALONE, oneLine, problemInNotes, READABLE, readInAdvisory, WORDS_LIMIT } from './evidence.mjs';
@@ -81,9 +82,14 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
+const areReleases = (releases) => Array.isArray(releases) && releases.every((release) => ['version', 'subject', 'passage'].every((field) => typeof release?.[field] === 'string'));
+
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const isLocal = ({ model, effort, checked_one_in: share }) => /^(?!claude)[\w.:-]{1,80}$/.test(model) && ['advisories', 'release_notes'].every((kind) => EFFORTS.includes(effort?.[kind])) && Number.isInteger(share) && share > 0;
+
 export function readSettings(file = new URL('../reading.json', import.meta.url)) {
   const settings = JSON.parse(readFileSync(file, 'utf8'));
-  if (typeof settings.enabled !== 'boolean' || !/^claude-[a-z0-9-]+$/.test(settings.model) || !['low', 'medium', 'high', 'xhigh', 'max'].includes(settings.effort) || !Number.isInteger(settings.per_pass) || settings.per_pass < 0) throw new Error('reading.json is not valid');
+  if (typeof settings.enabled !== 'boolean' || !/^claude-[a-z0-9-]+$/.test(settings.model) || !EFFORTS.includes(settings.effort) || !Number.isInteger(settings.per_pass) || settings.per_pass < 0 || (settings.local && !isLocal(settings.local))) throw new Error('reading.json is not valid');
   return settings;
 }
 
@@ -98,6 +104,15 @@ export const isRefused = (item, refused) => refused.some((each) => keyOf(each) =
 
 /** The answers of the previous passes: a page that did not change is never paid twice. */
 export const readReadings = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []);
+
+/** The answers of the local model, that a person asked for with `read-local.mjs`. A pass reads them, and never writes them. */
+export function readLocal(file = new URL('../local-readings.json', import.meta.url)) {
+  const readings = readReadings(file);
+  const valid = Array.isArray(readings) && readings.every(({ fingerprint, text, cve, product, verdict, releases }) => [fingerprint, text].every((mark) => /^[0-9a-f]{64}$/.test(mark))
+    && CVE_ID.test(cve) && PRODUCT_KEY.test(product) && SCHEMA.properties.verdict.enum.includes(verdict) && areReleases(releases));
+  if (!valid) throw new Error('local-readings.json is not valid');
+  return readings;
+}
 
 /**
  * What to ask about a CVE the rules left aside for `reason`, or null when there is nothing a reading can add.
@@ -128,14 +143,17 @@ function questionOf(system, named, content) {
   return text.length > TEXT_LIMIT ? null : { ...named, system, text };
 }
 
-export const fingerprintOf = (question, { model, effort }) => createHash('sha256').update(JSON.stringify([QUESTION, model, effort, question.text])).digest('hex');
+/** The effort of a model: one for everything, or one for each kind of page. */
+const effortOn = ({ advisory }, effort) => (typeof effort === 'string' ? effort : effort[advisory ? 'advisories' : 'release_notes']);
 
-export const requestFor = ({ system, text }, { model, effort }) => ({
+export const fingerprintOf = (question, { model, effort }) => createHash('sha256').update(JSON.stringify([QUESTION, model, effortOn(question, effort), question.text])).digest('hex');
+
+export const requestFor = (question, { model, effort }) => ({
   model,
   max_tokens: 16_000,
-  system,
-  messages: [{ role: 'user', content: text }],
-  output_config: { effort, format: { type: 'json_schema', schema: SCHEMA } },
+  system: question.system,
+  messages: [{ role: 'user', content: question.text }],
+  output_config: { effort: effortOn(question, effort), format: { type: 'json_schema', schema: SCHEMA } },
 });
 
 /** Calls the API. The key goes to this address only, and never into an error. */
@@ -172,8 +190,7 @@ export function answerIn(response) {
   if (response?.stop_reason !== 'end_turn') return null;
   try {
     const { verdict, releases, reason } = JSON.parse(response.content.filter(({ type }) => type === 'text').at(-1).text);
-    const valid = SCHEMA.properties.verdict.enum.includes(verdict) && typeof reason === 'string' && Array.isArray(releases)
-      && releases.every((release) => ['version', 'subject', 'passage'].every((field) => typeof release?.[field] === 'string'));
+    const valid = SCHEMA.properties.verdict.enum.includes(verdict) && typeof reason === 'string' && areReleases(releases);
     return valid ? { verdict, releases: releases.map(({ version, subject, passage }) => ({ version, subject, passage })), reason: reason.slice(0, 500) } : null;
   } catch {
     return null;
@@ -255,18 +272,44 @@ const IN_A_ROW = 3;
  * short enough to be quoted: neither the reason, which can repeat the page, nor a longer passage, refused anyway.
  */
 const keptOf = ({ advisory }, { reason, verdict, releases }) => (advisory
-  ? { verdict, releases: verdict === 'fixed' ? releases.map((release) => (Object.values(release).some((words) => words.length > WORDS_LIMIT) ? { version: '', subject: '', passage: '' } : release)) : [] }
+  ? { verdict, releases: verdict === 'fixed' ? releases.map((release) => (Object.values(release).some((words) => words.length > WORDS_LIMIT) ? { version: release.version.slice(0, WORDS_LIMIT), subject: '', passage: '' } : release)) : [] }
   : { reason, verdict, releases });
 const digestOf = (text) => createHash('sha256').update(text).digest('hex');
 
 /**
+ * Whether Claude checks what the local model read: one question in `share`. Its text decides, so the draw is the same
+ * at each pass, and nobody chooses.
+ */
+export const isDrawn = ({ text }, share) => Number.parseInt(digestOf(text).slice(0, 8), 16) % share === 0;
+
+/** The versions that an answer calls fixed: none when it says that nothing is, null when it does not say. */
+const versionsSaid = ({ verdict, releases }) => (verdict === 'not_fixed' ? [] : verdict === 'fixed' && releases.length > 0 ? releases.map(({ version }) => version) : null);
+
+/**
+ * Two answers on the same text, each with what the checks make of it, `[answer, { entry }]`: `agreed`; `alone`, when
+ * one of them says nothing; `apart`. An answer that the checks discard says nothing either, unless the versions it gave
+ * are not those of the other: then one of the two misread the page.
+ */
+export function compareReadings([first, { entry: one }], [second, { entry: two }]) {
+  if (one && two) return isDeepStrictEqual([...one.fixed].sort(), [...two.fixed].sort()) ? 'agreed' : 'apart';
+  if (!one && !two) return 'agreed';
+  const said = versionsSaid(one ? second : first);
+  return said === null || (one ?? two).fixed.every((version) => said.includes(version)) ? 'alone' : 'apart';
+}
+
+/**
  * Asks the model, `per_pass` questions at most, and never twice the same one. `asked`: one function, from a request
  * to the model's response. `readings`: the answers of the previous passes. Those still of use are in `kept`.
+ * `local`: the answers of the local model. They count as any other, and the model is then asked about the questions
+ * drawn only. `both`: what the two said, where both have read. `apart`: the keys of the entries they do not agree on.
  * `outage()`: why the model could not be reached at all in this pass, or null.
  */
-export function readerWith({ readings, refused, settings, asked, now }) {
+export function readerWith({ readings, local = [], refused, settings, asked, now }) {
   const held = new Map(readings.map((reading) => [reading.fingerprint, reading]));
-  const [kept, taken, problems] = [[], [], {}];
+  const own = new Map(settings.local ? local.map((reading) => [reading.fingerprint, reading]) : []);
+  const localOf = (question) => (settings.local ? own.get(fingerprintOf(question, settings.local)) : undefined);
+  const [kept, taken, apart, problems] = [[], [], [], {}];
+  const both = { local: 0, agreed: 0, alone: 0, apart: 0 };
   const count = { questions: 0, asked: 0, failed: 0, entries: 0 };
   const line = { answered: 0, down: 0, why: null };
 
@@ -300,19 +343,33 @@ export function readerWith({ readings, refused, settings, asked, now }) {
       return { why: 'taken_back' };
     }
     count.questions += 1;
+    const mine = localOf(question);
     let reading = held.get(fingerprintOf(question, settings));
-    if ((!reading || reading.tries < TRIES) && count.asked < settings.per_pass && line.down < IN_A_ROW) reading = await ask(question, reading);
+    if ((!reading || reading.tries < TRIES) && (!mine || isDrawn(question, settings.local.checked_one_in)) && count.asked < settings.per_pass && line.down < IN_A_ROW) reading = await ask(question, reading);
     // The robot now asks otherwise, or another model: on the same text, what was read holds until it is read again.
     reading ??= readings.find((each) => keyOf(each) === keyOf(question) && each.text === digestOf(question.text));
-    if (!reading) return { why: 'not_read_yet' };
-    kept.push(reading);
-    const { problem, ...used } = use(reading);
-    if (problem) problems[problem] = (problems[problem] ?? 0) + 1;
+    if (reading) kept.push(reading);
+    if (mine) both.local += 1;
+    const answers = [mine, mine && reading?.verdict === 'none' ? undefined : reading].filter(Boolean).map((answer) => [answer, use(answer)]);
+    if (answers.length === 0) return { why: 'not_read_yet' };
+    for (const [, { problem }] of answers) if (problem) problems[problem] = (problems[problem] ?? 0) + 1;
+    if (answers.length === 2) {
+      const said = compareReadings(...answers);
+      both[said] += 1;
+      if (said === 'apart') {
+        apart.push(keyOf(question));
+        return { why: 'readings_disagree' };
+      }
+    }
+    const [answer, { problem, ...used }] = answers.find(([, { entry }]) => entry) ?? answers[0];
     if (used.entry) count.entries += 1;
-    return used.entry ? used : { why: problem ?? reading.verdict };
+    return used.entry ? used : { why: problem ?? answer.verdict };
   }
 
-  return { read, kept, refused: taken, problems, count, outage: () => (line.answered === 0 ? line.why : null) };
+  /** Whether `question` has an answer already, by one model or the other. */
+  const isRead = (question) => Boolean(localOf(question) ?? held.get(fingerprintOf(question, settings)));
+
+  return { read, isRead, kept, refused: taken, problems, count, both, apart, outage: () => (line.answered === 0 ? line.why : null) };
 }
 
 /** How many questions wait for their answer at the same time. */

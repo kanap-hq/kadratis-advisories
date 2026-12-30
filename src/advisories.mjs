@@ -46,15 +46,15 @@ export function questionsOn({ pages, records }, products) {
 }
 
 /**
- * Reads what `readCisco` found: `{ entries, aside, questions }`. `published`: the keys of the entries in place, asked
- * about first when their page changed.
+ * Reads what `readCisco` found: `{ entries, aside, questions }`. The questions without an answer come first, and among
+ * them those of the entries in place, `published`: their page changed. What only needs a second look comes last.
  */
 export async function readPages({ found, products, reader, published = new Set() }) {
   const { questions, aside } = questionsOn(found, products);
   const entries = [];
-  const first = ({ cve, productKey }) => Number(published.has(`${productKey} ${cve}`));
-  await each([...questions].sort((a, b) => first(b) - first(a)), AT_ONCE, async (one) => {
-    const question = askAdvisory(one);
+  const rankOf = ({ one: { cve, productKey }, question }) => (!question || reader.isRead(question) ? 2 : published.has(`${productKey} ${cve}`) ? 0 : 1);
+  const ranked = questions.map((one) => ({ one, question: askAdvisory(one) })).map((each) => ({ ...each, rank: rankOf(each) }));
+  await each(ranked.sort((a, b) => a.rank - b.rank), AT_ONCE, async ({ one, question }) => {
     const { entry, why } = question ? await reader.read(question, (answer) => entryFromPage(answer, one)) : { why: 'too_long' };
     if (entry) entries.push(entry);
     else aside.push({ cve: one.cve, product: one.productKey, reason: why, page: one.page.id });

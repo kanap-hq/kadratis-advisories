@@ -12,8 +12,9 @@ Many CVE records name a product without saying which release brings the fix. The
 | `feed/sources.json` | The sources that could not be read at the last pass, and since when. Empty most of the time |
 | `keys/` | The public keys that verify the feed |
 | `products.json` | The products read, where their vendor speaks, and how their versions are written |
-| `feed/readings.json` | What the [language model](#the-reading-by-a-language-model) answered, page by page |
-| `reading.json`, `refused.json` | Its settings, and the entries a person took back from it |
+| `feed/readings.json` | What Claude [read](#the-reading-by-a-language-model), page by page |
+| `local-readings.json` | The same for the model of the maintainer's machine. A person commits it, no pass writes it |
+| `reading.json`, `refused.json` | The settings of both, and the entries a person took back from them |
 | [FORMAT.md](FORMAT.md) | Every field, and how to read an entry against an installed version |
 
 ## What an entry means
@@ -127,9 +128,32 @@ Run the *Feed* workflow by hand with *accept_volume*. Without a feed in place, a
 
 ## The reading by a language model
 
-The robot asks Claude, by Anthropic, about two things: the advisories of Cisco, which speak of versions in free text and in tables of many forms; and the CVEs left out of the release notes for their wording only, when nothing else gives the fixed versions. On 29 December 2026 there are 72 of these, none later than 2025.
+A language model reads two things: the advisories of Cisco, which speak of versions in free text and in tables of many forms; and the CVEs left out of the release notes for their wording only, when nothing else gives the fixed versions. On 29 December 2026 there are 72 of these, none later than 2025.
 
-One model reads the page, once. It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass. For release notes:
+It answers with versions, and with the words that say so. Nobody reviews its answers one by one, so the code checks each of them, and leaves out what does not pass.
+
+### Who reads what
+
+Two models read, and the trial gives the result of each:
+
+- **Muse Glimmer 1.5 30B** (`muse-glimmer-1.5-30b-iq3s`), on the maintainer's machine, at no cost. On 30 December 2026 it read 232 questions, all those that no pass had asked. Three answers were wrong (see [the trial](#the-trial)). Its answers are in `local-readings.json`.
+- **Claude Sonnet 5.6**, by Anthropic, during the passes. It reads every page that is new, or that changed, when the local model has not read it. It also reads again one in five of the questions that the local model answered: their text decides which, so nobody chooses. Its answers are in `feed/readings.json`.
+
+So most of these entries were read by one model only, on a machine that nobody else can see. The code makes the same checks on both. An entry does not say which of the two read it: these two files do.
+
+Where both have read, the code compares what remains after the checks:
+
+- the same versions: the entry stays;
+- one of them says nothing: the entry of the other stays, and the log counts it;
+- different versions, or one that says that nothing is fixed: the entry stays out, or leaves with its reason, and the log names it.
+
+Until Claude has read a question drawn, the answer of the local model counts alone.
+
+`node read-local.mjs http://127.0.0.1:8092` asks the local model what no pass has read yet, at the address of any server that speaks the form of OpenAI. It goes on after a stop, and drops the answers on pages that changed.
+
+### Release notes
+
+The code checks:
 
 1. **The quote.** The words are on the vendor's page, one after the other, exactly as given, and they name the CVE.
 2. **The version.** The vendor released it, for this product.
@@ -163,7 +187,7 @@ The last look, before publication, does the comparison of point 6 again on the w
 
 The pages travel as data, apart from the instructions. One that tried to give orders to the model could not add a version that the vendor never released, or that its page does not give.
 
-**When the model does not answer**, because the key is refused, spent, or the service is down, the entries of the advisories stay as published, `feed/sources.json` keeps the date, and `check-freshness.mjs` fails after a day, as for any source. The answers are kept in `feed/readings.json`: the same text is never paid for twice, and a text that gets no answer is asked about three times at most.
+**When Claude does not answer**, because the key is refused, spent, or the service is down, the entries of the advisories stay as published, `feed/sources.json` keeps the date, and `check-freshness.mjs` fails after a day, as for any source. The answers are kept in `feed/readings.json`: the same text is never paid for twice, and a text that gets no answer is asked about three times at most.
 
 ### The settings
 
@@ -171,7 +195,8 @@ The pages travel as data, apart from the instructions. One that tried to give or
 
 - `enabled`: set it to `false` to stop. Nothing is sent any more, the entries read by the model leave the feed, each with its reason, and the rest stays.
 - `model` and `effort`. After a change, each answer holds until the new one replaces it, on the same text.
-- `per_pass`: how many questions one pass can pay for. The first passes ask about every advisory since 1 July 2026, the newest first, and take four to five days; then there are a few new questions a week. Fifteen questions leave room for the other sources under the number of versions that a pass can add without a person (see [When a pass fails](#when-a-pass-fails)). Give the key a monthly spend limit too, in the console of the provider.
+- `per_pass`: how many questions one pass can pay for, `0` for a pause. The pages without an answer come first, then the questions to read again. Fifteen questions leave room for the other sources under the number of versions that a pass can add without a person (see [When a pass fails](#when-a-pass-fails)). Give the key a monthly spend limit too, in the console of the provider.
+- `local`: the `model` of the local model, its `effort` for each kind of page, and `checked_one_in`, the share that Claude reads again: `5` for one question in five, `1` for all of them. An answer given by another model, or with another effort, no longer counts. Without `local`, none of them does.
 
 The key is the secret `ANTHROPIC_API_KEY` of the repository. One step of the workflow sees it, and that step cannot write anything in the repository.
 
@@ -182,7 +207,10 @@ The key is the secret `ANTHROPIC_API_KEY` of the repository. One step of the wor
 ```sh
 node trial.mjs
 node trial.mjs --ask --store
+node trial.mjs --local http://127.0.0.1:8092
 ```
+
+The third one asks the local model the same questions, and counts the same way. It needs no key.
 
 With `--store`, a trial without a wrong version ends with a question: save this key as the secret `ANTHROPIC_API_KEY` of the repository? It is typed once, goes to GitHub through a pipe, and is written nowhere else.
 
@@ -197,9 +225,19 @@ The trial asks about four groups:
 
 Real pages hold few traps, and a model that always answers "fixed" would shine without them. `WRONG` is a version called fixed that is not; `late`, a version that has the fix, brought by an earlier one; `silent`, less than what is known. Several traps pass every check of the code: only a model that understands the text avoids them.
 
-The answers are kept in `trial.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
+The answers are kept in `trial.json` and `trial-local.json`, out of git: run again after a failure, it asks only what is missing. One wrong version is one too many: read each of them before going further. And no error out of 121 does not mean no error: it only says that the true rate is most likely under 3%.
 
-On 2026-12-30, Claude Sonnet 5.6 let no wrong version out of the 121 questions: of the 50 CVEs of release notes, 43 were right, 6 silent and 1 late; of the 41 questions on advisories, 40 were right and 1 silent, its wrong answer kept out by the checks; the 30 traps were right. The advisories came from `www.cisco.com` then, with every character in place. The same answers, checked again on the text as it is read now, give the same versions; the model itself has not been tried on a text with lost characters.
+On 2026-12-30, neither of the two let a wrong version out of the 121 questions:
+
+| Group | Muse Glimmer 1.5 30B | Claude Sonnet 5.6 |
+|---|---|---|
+| 50 CVEs of release notes | 41 right, 8 silent, 1 late | 43 right, 6 silent, 1 late |
+| 41 questions on advisories | 40 right, 1 silent | 40 right, 1 silent |
+| 30 traps | 30 right | 30 right |
+
+Each of them gave one answer that was wrong, and that the checks kept out. Claude read the advisories as `www.cisco.com` gives them, with every character in place. Its answers, checked again on the text as it is read now, give the same versions, but it has not been tried on a text with lost characters. The local model has: it read the text as it is now.
+
+A trial only finds the mistakes it looks for. One of its 41 questions on advisories has a table with a column of affected hot fixes, and one of its traps. On the real pages, the local model met 15 such tables, and gave the affected versions as fixed on 3 of them. The checks of that day kept two of these answers out, and not the third: none was published. The code now reads the title of the column itself (point 5 [above](#advisories-in-free-text)), for both models. Every version it takes from the other tables of Cisco was then compared with the cells of the page, by a program written apart: all of them stand under `First Fixed Release`, on the row of their branch.
 
 ## When a pass fails
 
@@ -218,7 +256,7 @@ A source that could not be read does not fail the pass: the log warns, and `chec
 
 ## Stop reading a product
 
-Remove it from `products.json`, on `main`. That is all: at the next pass, its entries leave the feed, each with its reason in `feed/withdrawn.json`, and what the model read of its pages leaves `feed/readings.json`. The limits on unusual volumes do not count them.
+Remove it from `products.json`, on `main`. That is all: at the next pass, its entries leave the feed, each with its reason in `feed/withdrawn.json`, and what Claude read of its pages leaves `feed/readings.json`. The limits on unusual volumes do not count them. Remove its lines from `local-readings.json` too: they are of no use any more, and no pass writes this file.
 
 To stop quoting Cisco, remove every product that has `"advisories": "cisco"`. The history of the repository, and the copies made by others, keep what was published before.
 
@@ -240,11 +278,11 @@ It lives in the `publish` environment, and one step of one job reads it.
 ## License
 
 - **The robot** (every file but the ones below): [AGPL v3](LICENSE), like Kadratis.
-- **The data** (`feed/`, `example/` and `products.json`), except the words of the vendors, below: [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
+- **The data** (`feed/`, `example/`, `products.json` and `local-readings.json`), except the words of the vendors, below: [CC BY-SA 4.0](LICENSE-DATA). Copy, use and republish them, also commercially. Name "Kadratis advisories" with a link to this repository, say what you changed, and share a modified version under the same license.
 
 These conditions apply when you share the data: using it inside your company asks for nothing.
 
-**The words of the vendors are not under this license.** The passages in `quote`, and those in `feed/readings.json`, belong to their publishers. They are here as short quotes, and each entry gives the address of its page. This repository gives no right on them: to reuse them, see the conditions of each vendor. An entry without its quote is under CC BY-SA 4.0 as a whole.
+**The words of the vendors are not under this license.** The passages in `quote`, and those in `feed/readings.json` and `local-readings.json`, belong to their publishers. They are here as short quotes, and each entry gives the address of its page. This repository gives no right on them: to reuse them, see the conditions of each vendor. An entry without its quote is under CC BY-SA 4.0 as a whole.
 
 The entries of OpenShift and Satellite are drawn from the [Red Hat Security Data](https://security.access.redhat.com/data/), © Red Hat, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Each one links to the original advisory. The versions were extracted by this robot; Red Hat has not reviewed them.
 

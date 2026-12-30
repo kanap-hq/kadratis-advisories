@@ -34,6 +34,7 @@ export const REASONS = {
   record_names_another_product: 'The CVE record does not name the product.',
   record_unreadable: 'The CVE record gives versions that cannot be compared.',
   record_disagrees: 'The CVE record contradicts the notes.',
+  readings_disagree: 'Two language models read the page, and do not give the same versions.',
   taken_back: 'A person read the page and took the entry back.',
   no_longer_named: 'The notes of the release no longer name the CVE, or the release is gone.',
   product_removed: 'The robot no longer reads this product.',

@@ -1,14 +1,16 @@
-// Tries the model of reading.json on CVEs whose answer is known: node trial.mjs [--ask [--store]] [size]
+// Tries the model of reading.json on CVEs whose answer is known: node trial.mjs [--ask [--store] | --local <server>] [size]
 // Without --ask, it says what the trial would hold, and asks nothing. With it, it asks for an Anthropic key in
 // the terminal, that pays up to BUDGET dollars. With --store, a trial without a wrong version ends with an offer to
-// save that key as the secret of the repository: it is typed once, and written nowhere else.
+// save that key as the secret of the repository: it is typed once, and written nowhere else. With --local, it asks
+// the local model of reading.json instead, at the address given, http://127.0.0.1:8092 for example: no key, no cost.
 // It reads GitHub with GITHUB_TOKEN, or as `gh` does. It writes nothing in the feed, whatever reading.json says. The
-// answers are kept in trial.json: run again after a failure, it asks only what is missing.
+// answers are kept in trial.json, or trial-local.json: run again after a failure, it asks only what is missing.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { questionsOn, splitByPages } from './src/advisories.mjs';
 import { readCisco, SINCE } from './src/cisco.mjs';
+import { askLocal } from './src/local.mjs';
 import { candidatesOf, readRecords, readSources } from './src/pass.mjs';
 import { readProducts } from './src/products.mjs';
 import { askClaude, checkKey, readSettings, requestFor } from './src/reading.mjs';
@@ -18,18 +20,19 @@ import { advisoriesOf, advisoryTrapsOf, costOf, knownAnswers, openQuestions, que
 /** Dollars per million tokens, read on 2026-12-29. Check them on the day of the trial. */
 const PRICES = { 'claude-sonnet-5-6': { input: 2, output: 10 }, 'claude-opus-5-6': { input: 4, output: 20 } };
 const BUDGET = 10;
-const FILE = 'trial.json';
 const REPOSITORY = 'kanap-hq/kadratis-advisories';
 /** How many times the questions without an answer are asked again before the end. */
 const ROUNDS = 3;
 
-const settings = readSettings();
-const prices = PRICES[settings.model];
+const local = process.argv.includes('--local') ? process.argv[process.argv.indexOf('--local') + 1] : null;
+const settings = local ? { ...readSettings(), ...readSettings().local } : readSettings();
+const prices = local ? { input: 0, output: 0 } : PRICES[settings.model];
+const FILE = local ? 'trial-local.json' : 'trial.json';
 const token = process.env.GITHUB_TOKEN || ghToken();
 const [paid, stored] = ['--ask', '--store'].map((option) => process.argv.includes(option));
 const size = Number(process.argv.find((argument) => /^\d+$/.test(argument)) ?? 50);
 if (!token || !prices) {
-  console.error(token ? `trial.mjs does not know the price of ${settings.model}` : 'Sign in with `gh auth login`, or give GITHUB_TOKEN. Usage: node trial.mjs [--ask [--store]] [size]');
+  console.error(token ? `trial.mjs does not know the price of ${settings.model}` : 'Sign in with `gh auth login`, or give GITHUB_TOKEN. Usage: node trial.mjs [--ask [--store] | --local <server>] [size]');
   process.exit(2);
 }
 
@@ -59,6 +62,7 @@ async function keyThatWorks() {
 
 const key = paid ? await keyThatWorks().catch((error) => { console.error(error.message); process.exit(1); }) : null;
 if (paid) console.log(`The key works. Model: ${settings.model}. The trial stops at $${BUDGET}.`);
+const asked = local ? askLocal(local) : (request) => askClaude(request, key);
 console.log('Reading GitHub, Cisco and CVE.org: two to four minutes.');
 
 // Red Hat's advisories have a fixed form, that leaves a model nothing to interpret: they are not asked for here.
@@ -81,13 +85,12 @@ console.log(`Release notes left aside for their wording today: ${open}, of which
 const characters = (list) => Math.round(list.reduce((sum, one) => sum + JSON.stringify(requestFor(questionOn(one) ?? { text: '' }, settings)).length, 0) / Math.max(list.length, 1));
 console.log(`Text to send, for each question on average: ${characters(notes)} characters for release notes, ${characters(questions.map((on) => ({ on })))} for advisories.`);
 
-if (paid) {
+if (paid || local) {
   const trial = (held) => runTrial({
-    known, settings, held,
-    asked: (request) => askClaude(request, key), budget: BUDGET, prices,
+    known, settings, held, asked, budget: BUDGET, prices,
     save: (all) => {
       writeFileSync(FILE, `${JSON.stringify(all, null, 1)}\n`);
-      if (all.length % 5 === 0) console.log(`${all.length} answers, $${costOf(all, prices).toFixed(2)}`);
+      if (all.length % 5 === 0) console.log(`${all.length} answers${local ? '' : `, $${costOf(all, prices).toFixed(2)}`}`);
     },
   });
   let result = await trial(existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []);
@@ -110,7 +113,7 @@ if (paid) {
   }
   const each = (name) => costOf(Object.fromEntries(scores)[name], prices) / Math.max(groups[name].length, 1);
   const [note, page] = [each('Release notes'), each('Advisories')];
-  console.log(`Cost of these answers, by ${settings.model}: $${costOf(all, prices).toFixed(2)}. For what waits today, once: $${(note * open + page * questions.length).toFixed(2)}. Then about $${(note * recent + page * lately / 3).toFixed(2)} a month.`);
+  if (!local) console.log(`Cost of these answers, by ${settings.model}: $${costOf(all, prices).toFixed(2)}. For what waits today, once: $${(note * open + page * questions.length).toFixed(2)}. Then about $${(note * recent + page * lately / 3).toFixed(2)} a month.`);
   const wrong = all.filter(({ outcome }) => outcome === 'wrong').length;
   const whole = !stopped && !unanswered && all.length === known.length;
   console.log(wrong ? `NOT GOOD: ${wrong} wrong.` : whole ? 'GOOD: every question was asked, and no wrong version came out.' : 'NOT FINISHED: some questions have no answer yet.');

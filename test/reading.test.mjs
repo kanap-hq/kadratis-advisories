@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { checkProducts, USUAL } from '../src/checks.mjs';
 import { doubtInNotes, historyOf, mentionsOf } from '../src/entries.mjs';
 import { READING } from '../src/feed.mjs';
-import { answerIn, askAdvisory, askClaude, checkKey, entryFrom, fingerprintOf, questionFor, readAside, readerWith, readRefused, readSettings, requestFor } from '../src/reading.mjs';
+import { askLocal } from '../src/local.mjs';
+import { merge } from '../src/merge.mjs';
+import { answerIn, askAdvisory, askClaude, checkKey, compareReadings, entryFrom, fingerprintOf, isDrawn, questionFor, readAside, readerWith, readLocal, readRefused, readSettings, requestFor } from '../src/reading.mjs';
 import { askSecret, confirm, saveSecret } from '../src/secret.mjs';
 import { advisoriesOf, advisoryTrapsOf, costOf, knownAnswers, markOf, openQuestions, questionOn, runTrial, scoreOf, scoresOf, trapsOf } from '../src/trial.mjs';
 
@@ -40,13 +44,13 @@ const said = (verdict, list = [], reason = 'The notes say so.') => ({ stop_reaso
 const points = (version, passage = VAGUE, subject = '') => ({ version, subject, passage });
 const both = [points('2.2.5'), points('2.1.9')];
 
-async function pass(response, { notes, cveRecord = record(), refused = [], readings = [], over = {} } = {}) {
+async function pass(response, { notes, cveRecord = record(), refused = [], readings = [], local = [], over = {} } = {}) {
   const candidate = candidateOf(notes);
   const requests = [];
   const asked = async (request) => { requests.push(request); return typeof response === 'function' ? response(request) : response; };
-  const reader = readerWith({ readings, refused, settings: { ...settings, ...over }, asked, now: NOW });
+  const reader = readerWith({ readings, local, refused, settings: { ...settings, ...over }, asked, now: NOW });
   const result = await readAside({ left: [{ candidate, reason: doubtInNotes(candidate.mentions, candidate.history) }], records: new Map([[CVE, cveRecord]]), reader });
-  return { ...result, readings: reader.kept, refused: reader.refused, problems: reader.problems, count: reader.count, outage: reader.outage(), requests };
+  return { ...result, readings: reader.kept, refused: reader.refused, problems: reader.problems, count: reader.count, both: reader.both, apart: reader.apart, outage: reader.outage(), requests };
 }
 
 /** The entries of one candidate, for one answer. */
@@ -58,6 +62,102 @@ test('the reading is on, with the model that was tried, and a limit on the quest
   // Up to seven versions for each question: a quarter of what a pass accepts by itself is left to the other sources.
   assert.ok(limit >= 0 && limit * 7 <= USUAL.added * 0.75);
   assert.deepEqual(readRefused(), []);
+  assert.ok(readLocal().every(({ model: by }) => by === readSettings().local.model));
+});
+
+const LOCAL = { model: 'home-1', effort: 'medium', checked_one_in: 1 };
+/** What the local model answered, as a person's run of it writes it. */
+const byLocal = async (response, options) => (await pass(response, { ...options, over: { ...LOCAL, per_pass: Infinity } })).readings;
+
+test('an answer of the local model counts as any other, and Claude is asked about the questions drawn only', async () => {
+  const local = await byLocal(said('fixed', both));
+  const never = { ...LOCAL, checked_one_in: 2 ** 40 };
+  const alone = await pass(() => assert.fail('asked'), { local, over: { local: never } });
+  assert.deepEqual([alone.entries.length, alone.readings, alone.both], [1, [], { local: 1, agreed: 0, alone: 0, apart: 0 }]);
+  // The same checks: a version that the vendor never released does not enter, and nobody else is asked.
+  const wrong = await pass(() => assert.fail('asked'), { local: await byLocal(said('fixed', [points('2.2.6'), points('2.1.9')])), over: { local: never } });
+  assert.deepEqual([wrong.entries, wrong.problems], [[], { version: 1 }]);
+  // Drawn: Claude reads too, unless the pass can pay for nothing. What the local model read then counts alone.
+  const drawn = await pass(said('fixed', both), { local, over: { local: LOCAL } });
+  assert.deepEqual([drawn.requests.length, drawn.entries, drawn.both.agreed, drawn.readings.length], [1, alone.entries, 1, 1]);
+  assert.deepEqual((await pass(() => assert.fail('asked'), { local, over: { local: LOCAL, per_pass: 0 } })).entries, alone.entries);
+  // Another page, another effort, or no local model in the settings: Claude reads, as before.
+  for (const [options, over] of [[{ notes: { '2.2.5': `More.\n${VAGUE}` } }, { local: never }], [{}, { local: { ...never, effort: 'high' } }], [{}, { local: undefined }]]) {
+    const { requests, both: { local: used } } = await pass(said('fixed', both), { ...options, local, over });
+    assert.deepEqual([requests.length, used], [1, 0]);
+  }
+});
+
+test('two answers on one text: the same versions enter, one silence is counted, two different answers cancel each other', async () => {
+  const one = [points('2.2.5')];
+  const notes = { '2.1.9': 'Faster start' };
+  const two = async (mine, his) => {
+    const local = await byLocal(mine, { notes });
+    const { entries, both: { agreed, alone, apart: number }, apart } = await pass(his, { notes, local, over: { local: LOCAL } });
+    return [entries.map(({ fixed }) => fixed.join()).join() || null, agreed, alone, number, apart.join()];
+  };
+  const unclear = said('unclear');
+  const misquoted = (version) => said('fixed', [points(version, 'Other words')]);
+  assert.deepEqual(await two(said('fixed', one), said('fixed', one)), ['2.2.5', 1, 0, 0, '']);
+  assert.deepEqual(await two(unclear, said('not_fixed')), [null, 1, 0, 0, '']);
+  for (const silent of [unclear, misquoted('2.2.5')]) {
+    assert.deepEqual(await two(said('fixed', one), silent), ['2.2.5', 0, 1, 0, '']);
+    assert.deepEqual(await two(silent, said('fixed', one)), ['2.2.5', 0, 1, 0, '']);
+  }
+  // One says that nothing is fixed, or gives a version that is not the other's, even one that the checks discard.
+  for (const other of [said('not_fixed'), misquoted('2.2.4')]) {
+    assert.deepEqual(await two(said('fixed', one), other), [null, 0, 0, 1, `acme ${CVE}`]);
+    assert.deepEqual(await two(other, said('fixed', one)), [null, 0, 0, 1, `acme ${CVE}`]);
+  }
+  // An answer of Claude that cannot be read is no answer.
+  assert.deepEqual(await two(said('fixed', one), { stop_reason: 'refusal', content: [] }), ['2.2.5', 0, 0, 0, '']);
+  const entry = (...fixed) => ({ entry: { fixed } });
+  assert.equal(compareReadings([{}, entry('15SU5', '14SU6')], [{}, entry('14SU6', '15SU5')]), 'agreed');
+  assert.equal(compareReadings([{}, entry('7.4.9')], [{}, entry('7.4.9', '10.0.3')]), 'apart');
+  // An entry in place leaves with its reason.
+  const old = { cve: CVE, product: 'acme', fixed: ['2.2.5'], status: 'confirmed', method: READING, source_url: url('2.2.5'), quote: VAGUE, added_at: NOW };
+  const { withdrawn } = merge({ previous: { fixes: [old] }, entries: [], reasons: new Map([[`acme ${CVE}`, 'readings_disagree']]), products: { acme: product }, withdrawn: [], now: '2026-12-30T00:00:00Z' });
+  assert.match(withdrawn[0].explanation, /do not give the same versions/);
+});
+
+test('the questions drawn: one in five, always the same, by their text alone', () => {
+  const questions = Array.from({ length: 5000 }, (_, i) => ({ text: `question ${i}`, cve: CVE }));
+  const drawn = questions.filter((question) => isDrawn(question, 5));
+  assert.ok(drawn.length > 900 && drawn.length < 1100, String(drawn.length));
+  assert.deepEqual(questions.filter((question) => isDrawn({ ...question, cve: 'other' }, 5)), drawn);
+  assert.equal(questions.filter((question) => isDrawn(question, 1)).length, 5000);
+});
+
+test('the local model gets the same question, one at a time, and its file is checked before use', async (t) => {
+  const requests = [];
+  let [waiting, most] = [0, 0];
+  t.mock.method(globalThis, 'fetch', async (address, { body }) => {
+    requests.push([String(address), JSON.parse(body)]);
+    waiting += 1;
+    most = Math.max(most, waiting);
+    await new Promise((done) => { setTimeout(done, 5); });
+    waiting -= 1;
+    if (requests.length === 2) return new Response('', { status: 500 });
+    return Response.json({ choices: [{ message: { content: '{"reason":"r","verdict":"unclear","releases":[]}' }, finish_reason: requests.length === 3 ? 'length' : 'stop' }], usage: { prompt_tokens: 7, completion_tokens: 3 } });
+  });
+  const request = requestFor({ system: 'Rules', text: 'Question' }, LOCAL);
+  const ask = askLocal('http://127.0.0.1:8092');
+  const [first, second, third] = await Promise.allSettled([ask(request), ask(request), ask(request)]);
+  assert.deepEqual([answerIn(first.value).verdict, first.value.usage, second.reason.message, answerIn(third.value), most], ['unclear', { input_tokens: 7, output_tokens: 3 }, 'The local model answered 500', null, 1]);
+  const kinds = { ...LOCAL, effort: { advisories: 'low', release_notes: 'high' } };
+  const [note, page] = [{ system: 'Rules', text: 'Question' }, { system: 'Rules', text: 'Question', advisory: true }];
+  assert.deepEqual([note, page].map((question) => requestFor(question, kinds).output_config.effort), ['high', 'low']);
+  assert.deepEqual([note, page].map((question) => fingerprintOf(question, kinds)), ['high', 'low'].map((effort) => fingerprintOf(note, { ...LOCAL, effort })));
+  const [address, { model, reasoning_effort: effort, messages, response_format: form }] = requests[0];
+  assert.deepEqual([address, model, effort, messages], ['http://127.0.0.1:8092/v1/chat/completions', 'home-1', 'medium', [{ role: 'system', content: 'Rules' }, { role: 'user', content: 'Question' }]]);
+  assert.deepEqual(form.json_schema.schema, request.output_config.format.schema);
+
+  const folder = mkdtempSync(join(tmpdir(), 'local-'));
+  const put = (list) => { const path = join(folder, 'readings.json'); writeFileSync(path, JSON.stringify(list)); return path; };
+  const [reading] = await byLocal(said('fixed', both));
+  assert.equal(readLocal(put([reading])).length, 1);
+  for (const over of [{ fingerprint: 'x' }, { verdict: 'none' }, { product: 'No Key' }, { releases: [{ version: '1' }] }, { cve: 'CVE-1' }]) assert.throws(() => readLocal(put([{ ...reading, ...over }])), /not valid/);
+  assert.deepEqual(readLocal(join(folder, 'none.json')), []);
 });
 
 test('what the model points at enters once checked, with the vendor\'s own words', async () => {

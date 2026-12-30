@@ -1,6 +1,7 @@
 node_modules/
 out/
 trial.json
+trial-local.json
 # A private key never enters this repository.
 *.pem
 !*.pub.pem

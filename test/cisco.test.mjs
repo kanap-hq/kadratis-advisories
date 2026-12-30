@@ -233,12 +233,34 @@ test('taking the products out of products.json is enough: their entries leave at
   assert.deepEqual([first.reader.kept.length > 0, reader.kept], [true, []]);
 });
 
+test('with answers of a local model, the pages without any answer are asked about first, the second looks last', async () => {
+  const local = { model: 'home-1', effort: 'medium', checked_one_in: 1 };
+  const at = async (over, { readings = [], local: list = [], published } = {}) => {
+    const order = [];
+    const reader = readerWith({ readings, local: list, refused: [], settings: { ...settings, local, ...over }, now: NOW, asked: async ({ messages }) => { const { cve, product } = JSON.parse(messages[0].content); order.push(`${product.split(',')[0]} ${cve}`); return answer(product.startsWith('Cisco Gate') ? GATE : PHONE); } });
+    return { ...await readPages({ found: await world().read(), products, reader, published }), reader, order };
+  };
+  // What a person's run of the local model gives: the same reader, with its settings and no limit.
+  const { reader: { kept } } = await at({ ...local, local: undefined, per_pass: Infinity });
+  assert.deepEqual([kept.length, kept[0].model, 'reason' in kept[0]], [4, 'home-1', false]);
+  const some = kept.filter(({ cve, product }) => !(cve === TWO && product === 'gate') && !(cve === ONE && product === 'phone'));
+  const { order, entries, reader } = await at({}, { local: some, published: new Set([`phone ${ONE}`]) });
+  assert.deepEqual(order.slice(0, 2), [`Cisco Phone ${ONE}`, `Cisco Gate ${TWO}`]);
+  assert.deepEqual([order.length, reader.both, reader.kept.length], [4, { local: 2, agreed: 2, alone: 0, apart: 0 }, 4]);
+  const sorted = (list) => list.map((entry) => JSON.stringify(entry)).sort();
+  assert.deepEqual(sorted(entries), sorted((await at({}, { local: kept })).entries));
+  // The limit of the pass goes to the pages without an answer, and the local ones count without a second look.
+  const short = await at({ per_pass: 1 }, { local: some });
+  assert.deepEqual([short.order.length, short.reader.both.local, short.reader.both.agreed, short.aside.filter(({ reason }) => reason === 'not_read_yet').length], [1, 2, 0, 1]);
+  assert.deepEqual((await at({ per_pass: 0 }, { local: kept })).entries.length, entries.length);
+});
+
 test('of an advisory, only the words that point at a version are kept: no reason, no paragraph', async () => {
   const paragraph = FIXED.slice(0, 260);
   assert.ok(paragraph.length > 200);
   const { entries, reader } = await passOn(world(), { say: (product) => answer(product.startsWith('Cisco Gate') ? [...GATE, row('10.0.3', 'Cisco Secure Gate Release', paragraph)] : PHONE) });
   assert.deepEqual(entries.map(({ product }) => product), ['phone']);
-  assert.deepEqual(reader.kept.find(({ product }) => product === 'gate').releases, [...GATE, row('', '', '')]);
+  assert.deepEqual(reader.kept.find(({ product }) => product === 'gate').releases, [...GATE, row('10.0.3', '', '')]);
   assert.ok(reader.kept.every((reading) => !('reason' in reading)));
   // An answer without a version keeps no word of the page.
   const silent = await passOn(world(), { say: () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify({ reason: 'x', verdict: 'unclear', releases: GATE }) }] }) });
