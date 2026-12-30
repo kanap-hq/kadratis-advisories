@@ -47,7 +47,9 @@ console.log('Reading GitHub and CVE.org: two to four minutes.');
 
 // Red Hat's advisories have a fixed form, that leaves a model nothing to interpret: they are not asked for here.
 const products = Object.fromEntries(Object.entries(readProducts()).filter(([, product]) => !product.errata));
-const candidates = candidatesOf(await readSources(products, token));
+const { sources, failed } = await readSources(products, token);
+for (const [key, why] of failed) console.log(`${key} could not be read: ${why}. The trial goes on without it.`);
+const candidates = candidatesOf(sources);
 const records = await readRecords(candidates.map(({ cve }) => cve));
 const known = knownAnswers(candidates, records, size);
 const traps = trapsOf(JSON.parse(readFileSync(new URL('trial-traps.json', import.meta.url), 'utf8')));
@@ -58,7 +60,7 @@ const characters = known.reduce((sum, { candidate }) => sum + JSON.stringify(req
 console.log(`Text to send: ${Math.round(characters / Math.max(known.length, 1))} characters for each CVE on average.`);
 
 if (paid) {
-  const { answers, failed, stopped } = await runTrial({
+  const { answers, failed: unanswered, stopped } = await runTrial({
     known: [...known, ...traps], settings, held: existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : [],
     asked: (request) => askClaude(request, key), budget: BUDGET, prices,
     save: (all) => {
@@ -67,7 +69,7 @@ if (paid) {
     },
   });
   if (stopped) console.log(`STOPPED: ${stopped}. Run it again to go on.`);
-  if (failed) console.log(`Questions that failed: ${failed}. Run it again to ask them.`);
+  if (unanswered) console.log(`Questions that failed: ${unanswered}. Run it again to ask them.`);
   const real = scoresOf(known, answers, settings);
   const trapped = scoresOf(traps, answers, settings);
   for (const [name, scores] of [['Known answers', real], ['Traps', trapped]]) {

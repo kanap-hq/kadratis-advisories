@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { checkAgainstReleases, checkContinuity, checkLinks, checkNotes, checkRecords, checkVolume, volumeOf } from './src/checks.mjs';
 import { doubtInNotes, entryFor, whyLifted } from './src/entries.mjs';
 import { PROBLEMS } from './src/evidence.mjs';
+import { hold, readFailing, withoutPrecautions } from './src/failing.mjs';
 import { instant, keyOf, parse, serialize } from './src/feed.mjs';
 import { withRetries } from './src/github.mjs';
 import { merge } from './src/merge.mjs';
@@ -30,10 +31,11 @@ const now = instant(new Date());
 const products = readProducts();
 const settings = readSettings();
 if (settings.enabled && !modelKey) throw new Error('reading.json turns the reading on, and ANTHROPIC_API_KEY is missing');
-const previous = readPrevious();
+const failingBefore = readFailing(new URL('feed/sources.json', ROOT));
+const previous = withoutPrecautions(readPrevious(), failingBefore);
 const withdrawnBefore = readWithdrawn(new URL('feed/withdrawn.json', ROOT));
 
-const sources = await readSources(products, token);
+const { sources, failed } = await readSources(products, token);
 const candidates = candidatesOf(sources);
 
 // The notes alone already set some aside: their records are not worth a request.
@@ -79,6 +81,14 @@ if (settings.enabled) {
   for (const [problem, number] of Object.entries(read.problems)) console.log(`Discarded for ${PROBLEMS[problem]}: ${number}.`);
 }
 
+// What could not be read stays as it was published.
+const { entries: held, failing } = hold({ previous, failed, before: failingBefore, products, now });
+entries.push(...held);
+for (const { product, since, why } of failing) {
+  const line = `${product} could not be read, since ${since}: ${why}. Its ${held.filter((entry) => entry.product === product).length} entries stay.`;
+  console.log(process.env.GITHUB_ACTIONS ? `::warning title=A source could not be read::${line}` : line);
+}
+
 const { fixes, withdrawn } = merge({ previous, entries, reasons, products, withdrawn: withdrawnBefore, now, whyLifted: (from, entry) => whyLifted(from, entry, cleared.get(keyOf(entry)), sources.get(entry.product).history) });
 const text = serialize({ generated_at: now, fixes });
 const next = parse(text);
@@ -91,7 +101,7 @@ console.log(`Fixed versions: ${volume.added} added, ${volume.removed} removed, $
 console.log(`By product: ${count(next.fixes, 'product')}`);
 console.log(`Set aside: ${setAside.length}. By reason: ${count(setAside, 'reason')}`);
 
-checkAgainstReleases(next.fixes, sources);
+checkAgainstReleases(next.fixes.filter(({ product }) => !failed.has(product)), sources);
 checkContinuity(previous, next, withdrawn);
 checkNotes(previous, sources, process.env.ACCEPT_VOLUME === 'true');
 checkVolume(previous, next, process.env.ACCEPT_VOLUME === 'true');
@@ -104,5 +114,6 @@ await checkLinks(previous, next, (url) => withRetries(async () => {
 mkdirSync(folder, { recursive: true });
 writeFileSync(join(resolve(folder), 'feed.json'), text);
 writeFileSync(join(resolve(folder), 'withdrawn.json'), writeWithdrawn(withdrawn));
+writeFileSync(join(resolve(folder), 'sources.json'), writeWithdrawn(failing));
 writeFileSync(join(resolve(folder), 'set-aside.json'), writeWithdrawn(setAside));
 if (readings) writeFileSync(join(resolve(folder), 'readings.json'), writeWithdrawn(readings));

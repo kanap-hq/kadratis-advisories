@@ -92,7 +92,9 @@ test('sign, then verify; a failure leaves the previous feed in place', async () 
     assert.deepEqual(readFileSync(join(root, 'feed/feed.json.gz')), before);
   }
   prepare(serialize({ generated_at: minutesAgo(1), fixes: [entry] }));
+  writeFileSync(join(out, 'sources.json'), '[]\n');
   assert.equal((await run('sign.mjs', [out], { FEED_SIGNING_KEY: backup.secret })).code, 0);
+  assert.equal(readFileSync(join(root, 'feed/sources.json'), 'utf8'), '[]\n');
   assert.equal((await run('verify.mjs')).code, 0);
 
   // The current key is stolen: the feed just signed by the backup key stays valid once the stolen one is gone.
@@ -164,4 +166,12 @@ test('freshness: 0 when recent, 1 after 24 hours, 2 when unreadable or badly sig
   t.after(() => server.close());
   const code = async (name) => (await run('check-freshness.mjs', [`http://127.0.0.1:${server.address().port}/${name}`])).code;
   assert.deepEqual([await code('recent'), await code('old'), await code('foreign'), await code('absent')], [0, 1, 2, 2]);
+
+  // A source that failed is said at once, and counts as an alarm as late as the feed itself.
+  for (const [hours, expected] of [[3, 0], [25, 1]]) {
+    files.set('/sources.json', JSON.stringify([{ product: 'server', since: minutesAgo(hours * 60), why: 'GitHub answered 502\u001b[2J', doubts: {} }]));
+    const { code: exit, output } = await run('check-freshness.mjs', [`http://127.0.0.1:${server.address().port}/recent`]);
+    assert.equal(exit, expected);
+    assert.match(output, new RegExp(`Not read for ${hours}\\.0 hours: server \\(GitHub answered 502\\[2J\\)`));
+  }
 });

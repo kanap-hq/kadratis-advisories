@@ -9,6 +9,7 @@ Many CVE records name a product without saying which release brings the fix. The
 | `feed/feed.json.gz` | The feed, compressed |
 | `feed/feed.json.gz.sig` | Its Ed25519 signature |
 | `feed/withdrawn.json` | What left the feed, when and why |
+| `feed/sources.json` | The sources that could not be read at the last pass, and since when. Empty most of the time |
 | `keys/` | The public keys that verify the feed |
 | `products.json` | The products read, where their vendor speaks, and how their versions are written |
 | `reading.json`, `refused.json` | The [reading by a language model](#the-reading-by-a-language-model), switched off, and the entries a person took back from it |
@@ -72,7 +73,13 @@ A CVE enters the feed when all of this is true:
 
 A newer branch in doubt does not keep the entry out: the entry says from which branch it no longer knows (see below).
 
-Then, before publication: every version exists at the vendor, the quote is in the notes word for word, new addresses answer, the volume has not jumped, no product has lost most of its entries, and nothing has left without a written reason, not even a doubt. GitHub must hand over as many releases as it counts, and CVE.org every record it had. One failure stops the pass, and the previous file stays in place.
+Then, before publication: every version exists at the vendor, the quote is in the notes word for word, new addresses answer, the volume has not jumped, no product has lost most of its entries, and nothing has left without a written reason, not even a doubt. CVE.org must hand over every record it had. One failure stops the pass, and the previous file stays in place.
+
+### A source that cannot be read
+
+It does not stop the others. Its published entries stay as they are, the log says so, and `feed/sources.json` keeps the date of the first failure. GitHub handing over fewer releases than it counts, a tag without a date, or a changelog that can no longer be read count as failures too. The pass stops only when no source answers.
+
+Nobody then looks at the branches that the vendor opens. So the entries of that source carry `uncertain_from` for the first branch nobody has seen, and lose it when the source answers again.
 
 ### Newer branches
 
@@ -84,7 +91,7 @@ Both limits come from the full release history of the products read, compared wi
 
 The same rules apply to every source. These come on top:
 
-- **Changelogs.** The form is read strictly. A CVE named anywhere but in the table stays out. A changelog whose newest section cannot be read, or whose versions or dates are out of order, stops the pass.
+- **Changelogs.** The form is read strictly. A CVE named anywhere but in the table stays out. A changelog whose newest section cannot be read, or whose versions or dates are out of order, counts as a source that cannot be read.
 - **Red Hat.** Every advisory that Red Hat gives for the CVE and the product must name a version, and must hold the CVE as fixed and nothing else. The CVE stays out when its record, updated after the last advisory, still holds a component affected, or when the record of a later CVE names it: "incomplete fix of CVE-…" says that the first fix was not whole. An advisory says nothing of the minor releases still to come, so the entry always carries `uncertain_from`.
 
 There, the quote is made of two passages of the page: the title that names the version, and the line that names the CVE.
@@ -96,7 +103,7 @@ There is nothing to install.
 ```sh
 node --test                                             # the tests, without network
 GITHUB_TOKEN="$(gh auth token)" node build.mjs out      # reads the notes, writes out/ unsigned
-node check-freshness.mjs                                # exit code 1 when the published feed is over 24 hours old
+node check-freshness.mjs                                # exit code 1 when the feed, or one of its sources, is over 24 hours old
 ```
 
 `out/set-aside.json` lists every CVE left out, with its reason.
@@ -162,11 +169,14 @@ To turn it on, in this order:
 
 - **Unusual volume, or most entries of a product left.** Read the counts in the log, printed before the failure. If the change is real, run the *Feed* workflow by hand with *accept_volume*.
 - **Notes that gave an entry are now empty.** Look at the page. If the vendor emptied it, run the workflow by hand with *accept_volume*.
-- **A repository changed its name.** Check that it is the same project, then update `products.json`.
-- **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. When it lasts, remove the two products from `products.json` and run the workflow by hand with *accept_volume*: their entries leave the feed with a written reason, and the other products are updated again.
-- **A changelog can no longer be read.** Its form has changed. Look at the page, then at `src/changelog.mjs`.
 - **A wrong signature on the feed in place, or a missing feed.** Someone changed the files outside the workflow. Restore the last commit of the robot.
-- **Fewer releases than GitHub counts, a tag without a date, a record CVE.org no longer finds.** A source is failing. The next pass tries again; look into it when it lasts more than a day.
+- **A record CVE.org no longer finds.** CVE.org is failing. The next pass tries again; look into it when it lasts more than a day.
+
+A source that could not be read does not fail the pass: the log warns, and `check-freshness.mjs` says since when. The next pass tries again. When it lasts more than a day:
+
+- **A repository changed its name.** Check that it is the same project, then update `products.json`.
+- **Red Hat answers 403.** It refuses the address the robot asks from, which happens after too many requests, or on shared addresses. The robot does not insist. To give up on it, remove the two products from `products.json` and run the workflow by hand with *accept_volume*: their entries leave the feed with a written reason.
+- **A changelog can no longer be read.** Its form has changed. Look at the page, then at `src/changelog.mjs`.
 
 ## The signing key
 

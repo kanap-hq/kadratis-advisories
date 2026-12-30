@@ -210,7 +210,7 @@ The same entry with `"uncertain_from": "13.5"`: `13.5.0` reads `to_confirm`, as 
 - A version listed in `fixed` exists as a stable release at the vendor, and the vendor's own page for that release (its notes, its section of the changelog, its advisory) names the CVE.
 - The CVE record names the product, and does not contradict the entry.
 - No higher version of the same branch came out before a version listed in `fixed`, nor in a higher release line opened in the 30 days that followed, unless the CVE record settles it. This is what makes line 4 safe.
-- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
+- At each pass, every newer branch that may have been cut before the fix is covered by `uncertain_from`. This is what makes line 6 safe. A source that cannot be read stops nothing: its entries stay, and `uncertain_from` then covers every branch opened since. The field leaves the entry once the vendor's notes settle the branch, or a CVE record that bounds the versions, leaves none open, and was updated after the branch came out.
 - In doubt, there is no entry. **A missing entry says nothing about a CVE.**
 
 An entry can grow (a branch gets its fix later), gain or lose `uncertain_from`, or be withdrawn. Every withdrawal, and every `uncertain_from` that goes away, has its reason in `feed/withdrawn.json`, which is there for people: it is not signed, and a reader does not need it.

@@ -61,6 +61,12 @@ export function branchIsNewer(branch, version) {
   return compareNumbers(key, numbersOf(version).slice(0, key.length)) > 0;
 }
 
+/** The key right after a branch: `13.6` after `13.5`, `30` after `29`. */
+export function nextBranchKey(branch) {
+  const numbers = numbersOf(branch);
+  return [...numbers.slice(0, -1), numbers.at(-1) + 1].join('.');
+}
+
 /**
  * The branch of a version, cut as the catalog cuts the product: the catalog key it starts with, or,
  * for a branch the catalog does not hold yet, as many numbers as the closest key by its first number

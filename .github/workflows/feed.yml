@@ -76,7 +76,7 @@ jobs:
           gh auth setup-git
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add feed/feed.json.gz feed/feed.json.gz.sig feed/withdrawn.json
+          git add feed/feed.json.gz feed/feed.json.gz.sig feed/withdrawn.json feed/sources.json
           git commit --quiet --message 'Update the feed'
           git push --quiet origin HEAD:main
         env:

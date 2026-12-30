@@ -13,6 +13,7 @@ if (!folder || !pem) {
 }
 
 const { checkContinuity, checkProducts, checkVolume, volumeOf } = await import('./src/checks.mjs');
+const { readFailing, withoutPrecautions } = await import('./src/failing.mjs');
 const { compress, parse, serialize } = await import('./src/feed.mjs');
 const { readPrevious, ROOT, writeWithdrawn } = await import('./src/place.mjs');
 const { readProducts } = await import('./src/products.mjs');
@@ -20,7 +21,8 @@ const { readPublicKeys, sign } = await import('./src/signature.mjs');
 
 const text = readFileSync(join(resolve(folder), 'feed.json'), 'utf8');
 const withdrawn = JSON.parse(readFileSync(join(resolve(folder), 'withdrawn.json'), 'utf8'));
-const previous = readPrevious();
+const failingFile = new URL('feed/sources.json', ROOT);
+const previous = withoutPrecautions(readPrevious(), readFailing(failingFile));
 const next = parse(text);
 // What is signed is what this repository writes, byte for byte: nothing else can travel in the file.
 if (serialize(next) !== text) throw new Error('The feed is not written the way this repository writes it');
@@ -37,6 +39,8 @@ mkdirSync(new URL('feed/', ROOT), { recursive: true });
 writeFileSync(new URL('feed/feed.json.gz', ROOT), bytes);
 writeFileSync(new URL('feed/feed.json.gz.sig', ROOT), signature);
 writeFileSync(new URL('feed/withdrawn.json', ROOT), writeWithdrawn(withdrawn));
-const readings = join(resolve(folder), 'readings.json');
-if (existsSync(readings)) copyFileSync(readings, new URL('feed/readings.json', ROOT));
+for (const [name, target] of [['sources.json', failingFile], ['readings.json', new URL('feed/readings.json', ROOT)]]) {
+  const file = join(resolve(folder), name);
+  if (existsSync(file)) copyFileSync(file, target);
+}
 console.log(`Signed: ${next.fixes.length} entries, ${bytes.length} bytes.`);
