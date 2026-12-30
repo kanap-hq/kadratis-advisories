@@ -1,0 +1,15 @@
+[
+{"product":"cisco-asa","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-asyncos","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-broadworks","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-catalyst-sd-wan","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-cucm","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-expressway","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-fmc","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-ftd","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-ios","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-ios-xe","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-ise","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-nx-os","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}},
+{"product":"cisco-smart-license-utility","since":"2026-12-30T11:25:25Z","why":"Cisco answered 403","doubts":{}}
+]
