@@ -1,1 +1,4 @@
-[]
+[
+{"cve":"CVE-2026-20237","product":"cisco-ise","fixed":["3.2 Patch 11","3.3 Patch 12","3.4 Patch 7","3.5 Patch 4"],"withdrawn_at":"2026-12-31T09:46:46Z","reason":"readings_disagree","explanation":"Two language models read the page, and do not give the same versions.","added_at":"2026-12-30T23:24:41Z"},
+{"cve":"CVE-2026-20287","product":"cisco-ise","fixed":["3.2 Patch 11","3.3 Patch 12","3.4 Patch 7","3.5 Patch 4"],"withdrawn_at":"2026-12-31T09:46:46Z","reason":"readings_disagree","explanation":"Two language models read the page, and do not give the same versions.","added_at":"2026-12-30T23:24:41Z"}
+]
